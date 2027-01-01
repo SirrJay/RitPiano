@@ -11,3 +11,6 @@ android/local.properties
 ios/App/build
 ios/App/App/public
 ios/App/CapApp-SPM/symlinks
+*.p12
+*.jks
+*.keystore

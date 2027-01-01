@@ -15,11 +15,11 @@ Download the app from the [latest release](https://github.com/SirrJay/RitPiano/r
 | Mac with Intel chip | `RitPiano-Mac-x64` | Same as above |
 | Android 8 or later | `RitPiano-Android.apk` | Allow installing from your browser when asked |
 
-The warnings appear because the apps aren't signed with paid developer certificates yet. iPhone and iPad need a Mac with Xcode: `npm run ios`.
+Android versions before 1.1.1 must be uninstalled once; later updates install over the top. The warnings appear because the apps aren't signed with paid developer certificates yet. iPhone and iPad need a Mac with Xcode: `npm run ios`.
 
 ## Build it
 
-`npm ci`, then `npm run dev` for the browser or `npm run desktop` for the desktop app. To publish a new version, change `version` in `package.json`, then push a matching tag such as `v1.0.1`. GitHub builds, checks and releases every platform.
+`npm ci`, then `npm run dev` for the browser or `npm run desktop` for the desktop app. To publish a new version, change `version` in `package.json`, raise `versionCode` and `versionName` in `android/app/build.gradle`, then push a matching tag such as `v1.0.1`. GitHub builds, checks and releases every platform.
 
 ## Song sources
 

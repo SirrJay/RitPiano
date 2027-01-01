@@ -63,9 +63,22 @@ jobs:
         with: { distribution: temurin, java-version: 21, cache: gradle }
       - run: npm ci
       - run: npx vite build && npx cap sync android
-      - run: chmod +x gradlew && ./gradlew assembleDebug --no-daemon
+      - name: Build and sign with the permanent key
         working-directory: android
-      - run: mkdir out && cp android/app/build/outputs/apk/debug/app-debug.apk out/RitPiano-Android.apk
+        env:
+          ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEYSTORE_FILE: ${{ runner.temp }}/ritpiano.p12
+        run: |
+          [ -n "$ANDROID_KEYSTORE" ] || { echo "::error::The ANDROID_KEYSTORE secret is missing."; exit 1; }
+          trap 'rm -f "$ANDROID_KEYSTORE_FILE"' EXIT
+          printf %s "$ANDROID_KEYSTORE" | base64 -d > "$ANDROID_KEYSTORE_FILE"
+          chmod +x gradlew && ./gradlew assembleRelease --no-daemon
+      - name: Check the signature
+        run: |
+          mkdir out && cp android/app/build/outputs/apk/release/app-release.apk out/RitPiano-Android.apk
+          # Phones only accept updates signed with this same key, so it must never change.
+          "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner" verify --print-certs out/RitPiano-Android.apk | tee /dev/stderr | grep -qi 103903acf5e1b967dcd5a78d33c677d06d8c1726e9bc0c9e724d6606383ced1a
       - uses: actions/upload-artifact@v7
         with: { name: app-android, path: out/*.apk, if-no-files-found: error }
 
