@@ -4,17 +4,20 @@ Learn piano from first note to professional, in any key, and play along with the
 
 ## Run it
 
-| Where | How |
-|---|---|
-| Windows | Open `release/RitPiano-Setup-1.0.0.exe`, or `RitPiano-Portable-1.0.0.exe` to run without installing |
-| macOS | On a Mac: `npm ci`, then `npm run dist:mac`. The `.dmg` appears in `release/` |
-| Android | Install Android Studio, then `npm run android` |
-| iPhone, iPad | On a Mac with Xcode: `npm run ios` |
-| Any browser | `npm run dev` while developing. To publish, run `npm run build` and host `dist/` on any HTTPS site. Phones can then use "Add to Home Screen" |
+Download the app from the [latest release](https://github.com/SirrJay/RitPiano/releases/latest).
 
-No Mac? Push this folder to GitHub and run **Build apps** in the Actions tab. It builds Windows, macOS and Android downloads and checks that the iOS project compiles.
+| Device | File | First time you open it |
+|---|---|---|
+| Windows | `RitPiano-Setup` (or `RitPiano-Portable`, no install) | Choose **More info**, then **Run anyway** |
+| Mac with Apple chip | `RitPiano-Mac-arm64` | Open it once, then System Settings > Privacy & Security > **Open Anyway** |
+| Mac with Intel chip | `RitPiano-Mac-x64` | Same as above |
+| Android 8 or later | `RitPiano-Android.apk` | Allow installing from your browser when asked |
 
-Installers aren't code-signed yet, so Windows and macOS show a warning on first open. App stores need developer accounts and signing.
+The warnings appear because the apps aren't signed with paid developer certificates yet. iPhone and iPad need a Mac with Xcode: `npm run ios`.
+
+## Build it
+
+`npm ci`, then `npm run dev` for the browser or `npm run desktop` for the desktop app. To publish a new version, change `version` in `package.json`, then push a matching tag such as `v1.0.1`. GitHub builds, checks and releases every platform.
 
 ## Song sources
 
