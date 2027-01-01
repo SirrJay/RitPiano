@@ -15,6 +15,11 @@ pid=$(adb shell pidof com.ritpiano.app | tr -d '\r')
 adb logcat -d --pid="$pid" > shots/app.txt
 if grep -E "FATAL EXCEPTION|Uncaught" shots/app.txt; then exit 1; fi
 if grep -E "ANR in com.ritpiano.app" shots/logcat.txt; then exit 1; fi
-adb shell uiautomator dump /sdcard/ui.xml
-adb shell cat /sdcard/ui.xml > shots/ui.xml
-grep -q "Key finder" shots/ui.xml
+# Android exposes a web page's text only some time after it's first asked for, so ask more than once.
+for i in $(seq 1 12); do
+  adb shell uiautomator dump /sdcard/ui.xml || true
+  adb shell cat /sdcard/ui.xml > shots/ui.xml || true
+  if grep -q "Key finder" shots/ui.xml; then echo "The page is showing."; exit 0; fi
+  sleep 5
+done
+echo "The page never appeared."; exit 1
