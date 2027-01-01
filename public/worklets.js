@@ -73,3 +73,103 @@ class Tap extends AudioWorkletProcessor {
   }
 }
 registerProcessor('tap', Tap)
+
+// ── Studio processors ──
+class Crusher extends AudioWorkletProcessor {
+  static get parameterDescriptors() { return [{ name: 'bits', defaultValue: 8 }, { name: 'down', defaultValue: 4 }, { name: 'mix', defaultValue: 1 }] }
+  constructor() { super(); this.h = [0, 0]; this.n = 0 }
+  process([i], [o], p) {
+    const q = 2 ** (p.bits[0] - 1), d = Math.max(1, p.down[0]), m = p.mix[0], N = o[0].length
+    for (let k = 0; k < N; k++) {
+      this.n++
+      const take = this.n >= d
+      if (take) this.n -= d
+      for (let c = 0; c < o.length; c++) { const x = (i[c] || i[0] || [])[k] || 0; if (take) this.h[c] = Math.round(x * q) / q; o[c][k] = x * (1 - m) + this.h[c] * m }
+    }
+    return true
+  }
+}
+registerProcessor('crusher', Crusher)
+
+class Gate extends AudioWorkletProcessor {
+  static get parameterDescriptors() { return [{ name: 'thr', defaultValue: -45 }, { name: 'rel', defaultValue: 0.15 }] }
+  constructor() { super(); this.e = 0; this.g = 0 }
+  process([i], [o], p) {
+    const thr = 10 ** (p.thr[0] / 20), up = 1 - Math.exp(-1 / (sampleRate * 0.002)), dn = 1 - Math.exp(-1 / (sampleRate * p.rel[0])), N = o[0].length
+    for (let k = 0; k < N; k++) {
+      const a = Math.abs((i[0] || [])[k] || 0)
+      this.e = a > this.e ? a : this.e * 0.9995
+      const t = this.e > thr ? 1 : 0
+      this.g += (t - this.g) * (t ? up : dn)
+      for (let c = 0; c < o.length; c++) o[c][k] = ((i[c] || i[0] || [])[k] || 0) * this.g
+    }
+    return true
+  }
+}
+registerProcessor('gate', Gate)
+
+// Pitch correction: finds the sung pitch, then shifts it to the nearest note of the chosen scale.
+class Tune extends AudioWorkletProcessor {
+  // `mask` has one bit per allowed pitch class. Parameters, unlike messages, also arrive in time when exporting.
+  static get parameterDescriptors() { return [{ name: 'amount', defaultValue: 1 }, { name: 'speed', defaultValue: 0.02 }, { name: 'shift', defaultValue: 0 }, { name: 'mask', defaultValue: 2741 }] }
+  constructor() {
+    super()
+    this.L = 8192; this.b = new Float32Array(this.L); this.w = 0; this.ph = 0; this.ratio = 1; this.target = 1; this.per = 0; this.n = 0
+    this.D = 4; this.ds = new Float32Array(1024); this.di = 0; this.acc = 0
+  }
+  find() {
+    // Normalised autocorrelation on a quarter-rate copy of the input.
+    const N = 512, sr = sampleRate / this.D, x = new Float32Array(1024)
+    for (let i = 0; i < 1024; i++) x[i] = this.ds[(this.di + i) & 1023]
+    const lo = Math.floor(sr / 900), hi = Math.min(400, Math.floor(sr / 70)), s = 1024 - N - hi
+    const d = new Float32Array(hi + 2)
+    let e0 = 1e-9, top = 0
+    for (let i = 0; i < N; i++) e0 += x[s + hi + i] ** 2
+    if (e0 / N < 1e-5) return 0
+    for (let l = lo; l <= hi; l++) { let c = 0, e = 1e-9; for (let i = 0; i < N; i++) { const b = x[s + hi + i - l]; c += x[s + hi + i] * b; e += b * b } d[l] = c / Math.sqrt(e0 * e); top = Math.max(top, d[l]) }
+    if (top < 0.75) return 0
+    for (let l = lo + 1; l < hi; l++) if (d[l] > top * 0.93 && d[l] >= d[l - 1] && d[l] > d[l + 1]) {
+      const peak = q => { const a = d[q - 1], b = d[q], c = d[q + 1]; return q + (0.5 * (a - c)) / (a - 2 * b + c || 1) }
+      // Measure across more and more periods: the error shrinks with each one.
+      let per = peak(l)
+      for (let k = 2; k * per + 2 < hi; k++) { let q = Math.round(k * per); if (d[q + 1] > d[q]) q++; else if (d[q - 1] > d[q]) q--; if (d[q] < top * 0.8) break; per = peak(q) / k }
+      return sr / per
+    }
+    return 0
+  }
+  process([i], [o], p) {
+    const x = i[0], N = o[0].length, M = this.L - 1, mask = p.mask[0], amount = p.amount[0], shift = p.shift[0], glide = 1 - Math.exp(-1 / (sampleRate * Math.max(0.001, p.speed[0])))
+    for (let k = 0; k < N; k++) {
+      const v = x ? x[k] : 0
+      this.b[this.w & M] = v
+      this.acc += v
+      if (++this.n % this.D === 0) { this.ds[this.di] = this.acc / this.D; this.di = (this.di + 1) & 1023; this.acc = 0 }
+      if (this.n % 512 === 0) {
+        const f = this.find()
+        if (f) {
+          this.per = sampleRate / f
+          const m = 69 + 12 * Math.log2(f / 440)
+          let best = m, dist = 99
+          for (let q = Math.floor(m) - 3; q <= m + 3; q++) if ((mask >> (((q % 12) + 12) % 12)) & 1 && Math.abs(q - m) < dist) { dist = Math.abs(q - m); best = q }
+          this.target = 2 ** (((best - m) * amount + shift) / 12)
+        } else this.target = 2 ** (shift / 12)
+      }
+      this.ratio += (this.target - this.ratio) * glide
+      // Two crossfading read heads, spaced by whole voice periods so they stay in phase.
+      const W = this.per ? this.per * Math.max(2, Math.round((sampleRate * 0.022) / this.per)) : sampleRate * 0.022
+      this.ph += (1 - this.ratio) / W
+      this.ph -= Math.floor(this.ph)
+      const rd = d => { const p = this.w - 2 - d, a = Math.floor(p), f = p - a; return this.b[a & M] * (1 - f) + this.b[(a + 1) & M] * f }
+      const p2 = (this.ph + 0.5) % 1, g = 0.5 - 0.5 * Math.cos(2 * Math.PI * this.ph), y = rd(this.ph * W) * g + rd(p2 * W) * (1 - g)
+      for (let c = 0; c < o.length; c++) o[c][k] = y
+      this.w++
+    }
+    return true
+  }
+}
+registerProcessor('tune', Tune)
+
+class Rec extends AudioWorkletProcessor {
+  process([i]) { if (i[0]) this.port.postMessage({ t: currentFrame / sampleRate, x: i[0].slice() }); return true }
+}
+registerProcessor('rec', Rec)

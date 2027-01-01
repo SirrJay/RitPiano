@@ -1,9 +1,9 @@
 {
   "name": "ritpiano",
   "productName": "RitPiano",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
-  "description": "Learn piano in every key, and play along with the chords of any song.",
+  "description": "Learn piano in every key, play along with the chords of any song, and record in a full studio.",
   "author": "RitPiano",
   "type": "module",
   "main": "electron/main.cjs",
@@ -23,7 +23,9 @@
   "dependencies": {
     "@capacitor/android": "^9.2.1",
     "@capacitor/core": "^9.2.1",
+    "@capacitor/filesystem": "^9.0.0",
     "@capacitor/ios": "^9.2.1",
+    "@capacitor/share": "^9.0.3",
     "@fontsource-variable/bricolage-grotesque": "^6.0.3",
     "@fontsource-variable/hanken-grotesk": "^6.0.2",
     "@fontsource/noto-music": "^6.0.1",

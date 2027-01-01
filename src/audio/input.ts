@@ -12,18 +12,22 @@ const ons = new Set<Listener>()
 /** Subscribe to key presses. `midi` is the physical key, before any easy-key shift. */
 export const onNote = (f: Listener) => { ons.add(f); return () => { ons.delete(f) } }
 const shiftOf = new Map<number, number>()
+/** While the studio is open, keys play the selected track instead of the piano. */
+export interface Router { on(midi: number, vel: number): void; off(midi: number): void; pedal(on: boolean): void }
+let router: Router | null = null
+export const setRouter = (r: Router | null) => { [...input.get().held].forEach(release); router = r }
 
 export function press(midi: number, vel = 0.7) {
   const { held, shift } = input.get()
   if (held.has(midi)) release(midi)
   shiftOf.set(midi, shift)
-  noteOn(midi + shift, vel)
+  if (router) router.on(midi, vel); else noteOn(midi + shift, vel)
   input.set(s => ({ held: new Set(s.held).add(midi) }))
   ons.forEach(f => f(midi, vel))
 }
 export function release(midi: number) {
   if (!input.get().held.has(midi)) return
-  noteOff(midi + (shiftOf.get(midi) ?? 0))
+  if (router) router.off(midi); else noteOff(midi + (shiftOf.get(midi) ?? 0))
   input.set(s => { const h = new Set(s.held); h.delete(midi); return { held: h } })
 }
 
@@ -61,7 +65,7 @@ export async function connectMidi(quiet = false) {
           const [st, n, v] = e.data!, cmd = st & 0xf0
           if (cmd === 0x90 && v > 0) press(n, 0.15 + (v / 127) * 0.85)
           else if (cmd === 0x80 || cmd === 0x90) release(n)
-          else if (cmd === 0xb0 && n === 64) setPedal(v >= 64)
+          else if (cmd === 0xb0 && n === 64) { if (router) router.pedal(v >= 64); else setPedal(v >= 64) }
         }
       })
       input.set({ midi: names, midiState: 'on' })

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, Download, Ear, ExternalLink, Pause, Pencil, Play, Repeat, SkipBack } from '../ui/icons'
+import { ArrowLeft, AudioLines, Download, Ear, ExternalLink, Pause, Pencil, Play, Repeat, SkipBack } from '../ui/icons'
 import { clearStage, credit, go, say, settings, setBest, showNotes, stage } from '../state'
 import { SOURCE_NAME, analyseAudio, getSong, loadAudio, mono, pending, putSong, type Song } from '../services/songs'
 import { FileTransport, YouTubeTransport, type Transport } from '../audio/transport'
@@ -8,6 +8,9 @@ import { CHORD_TYPES, chordName, chordPcs, keyName, mod12, pcHue, pcName, roman,
 import type { ChordSeg } from '../analysis/dsp'
 import { Diagram, KeyPicker, Seg, Sheet, Slide, hue } from '../ui/kit'
 import { writeMidi } from '../music/pieces'
+import { safeName, saveFile } from '../services/save'
+import { addTake, newProject, newTrack, saveProject, uid } from '../studio/model'
+import { chordsFrom } from '../studio/ui/Panels'
 
 interface Bar { n: number; t0: number; t1: number; segs: { i: number; t0: number; t1: number; fresh: boolean }[] }
 function makeBars(s: Song): Bar[] {
@@ -30,7 +33,7 @@ export function Player({ id }: { id: string }) {
   const [song, setSong] = useState<Song | null>(null), [tr, setTr] = useState<Transport | null>(null), [step, setStep] = useState<{ m: string; p: number } | null>({ m: 'Opening', p: 0 }), [err, setErr] = useState('')
   const [playing, setPlaying] = useState(false), [cur, setCur] = useState(-1), [barI, setBarI] = useState(0), [rate, setRate] = useState(1), [loop, setLoop] = useState<[number, number] | null>(null), [loopPick, setLoopPick] = useState<number | null>(null), [arm, setArm] = useState(false)
   const [mode, setMode] = useState<'song' | 'keys'>('song'), [edit, setEdit] = useState<number | null>(null), [editing, setEditing] = useState(false), [score, setScore] = useState<{ hit: number; all: number }>({ hit: 0, all: 0 })
-  const { simple, numerals, song: vol } = settings.use(s => s), video = useRef<HTMLVideoElement>(null), yt = useRef<HTMLDivElement>(null), head = useRef<HTMLDivElement>(null), nextBar = useRef<HTMLElement>(null), clock = useRef<HTMLSpanElement>(null), chart = useRef<HTMLDivElement>(null)
+  const { simple, numerals, song: vol } = settings.use(s => s), video = useRef<HTMLVideoElement>(null), sound = useRef<AudioBuffer | null>(null), yt = useRef<HTMLDivElement>(null), head = useRef<HTMLDivElement>(null), nextBar = useRef<HTMLElement>(null), clock = useRef<HTMLSpanElement>(null), chart = useRef<HTMLDivElement>(null)
   const [live, setLive] = useState<{ c: Chord | null; on: boolean } | null>(null), cap = useRef<{ stop(save: boolean): void } | null>(null)
   const save = useCallback((s: Song) => { setSong(s); pending.set(s.id, s); void putSong(s).catch(() => say('Couldn’t save to your library. Storage may be full.')) }, [])
 
@@ -52,6 +55,7 @@ export function Player({ id }: { id: string }) {
       } else {
         const buf = await loadAudio(s, m => !dead && setStep({ m, p: 0.05 }))
         if (dead) return
+        sound.current = buf
         if (s.isVideo && s.blob && video.current) { url = URL.createObjectURL(s.blob); video.current.src = url }
         t = await FileTransport.create(buf, s.isVideo ? video.current : null)
         if (dead) return t.dispose()
@@ -159,7 +163,18 @@ export function Player({ id }: { id: string }) {
     for (let i = 0; i < bars.length; i += 4) L.push('| ' + bars.slice(i, i + 4).map(b => b.segs.map(s => (s.fresh || b === bars[i] ? name(shown[s.i]) : '%')).join(' ').padEnd(12)).join(' | ') + ' |')
     dl(new Blob([L.join('\n')], { type: 'text/plain' }), 'txt')
   }
-  const dl = (b: Blob, ext: string) => { const u = URL.createObjectURL(b), l = document.createElement('a'); l.href = u; l.download = `${song!.title.replace(/[\\/:*?"<>|]/g, '')} chords.${ext}`; l.click(); setTimeout(() => URL.revokeObjectURL(u), 2000) }
+  /** Open the song in the studio: the recording, its chords on the chord track, and tempo lined up to the bars. */
+  const toStudio = async () => {
+    if (!a || !song || !orig) return
+    tr?.pause()
+    const n = a.beats.length, fine = n > 8 ? (60 * (n - 1)) / (a.beats[n - 1] - a.beats[0]) : a.bpm, bpm = Math.abs(fine - Math.round(fine)) < 0.1 ? Math.round(fine) : Math.round(fine * 100) / 100, m = a.beatsPerBar, first = ((a.beats[a.downbeat] ?? 0) * bpm) / 60, off = Math.ceil(first / m - 0.02) * m - first, at = (t: number) => off + (t * bpm) / 60, buf = sound.current, len = (a.duration * bpm) / 60
+    const chords = chordsFrom(a, at, off + len).map(c => (buf ? c : { ...c, c: transposeChord(c.c, shift) })), keys = { ...newTrack('inst', 1, undefined, 'My piano'), clips: buf ? [] : [{ id: uid(), name: 'Chords', t: 0, len: Math.ceil((off + len) / m) * m, notes: chords.flatMap(c => voiceLead(c.c, null, 60).map(k => ({ m: k, t: c.t, d: c.len * 0.96, v: 0.6 }))) }] }
+    const t = { ...newTrack('audio', 0, '', song.title), rev: 0 }
+    if (buf) t.clips = [{ id: uid(), name: song.title, t: Math.max(0, off), len: len + Math.min(0, off), audio: { ref: await addTake(buf), off: Math.max(0, -off) * (60 / bpm), gain: 0, fi: 0.005, fo: 0.01 } }]
+    const p = { ...newProject(song.title), bpm, meter: m, key: buf ? orig : playKey!, chords, tracks: buf ? [keys, t] : [keys] }
+    await saveProject(p); go('studio/' + p.id)
+  }
+  const dl = (b: Blob, ext: string) => void saveFile(b, `${safeName(song!.title)} chords.${ext}`)
   const pickLoop = (b: Bar) => { if (loopPick === null) { setLoopPick(b.t0); setLoop(null); return } const l: [number, number] = [Math.min(loopPick, b.t0), Math.max(b.t1, bars.find(x => x.t0 === loopPick)!.t1)]; setLoop(l); setLoopPick(null); tr!.seek(l[0]) }
   const c = cur >= 0 ? shown[cur] : null, n = nextI >= 0 ? shown[nextI] : null
 
@@ -212,7 +227,7 @@ export function Player({ id }: { id: string }) {
             <div className="row tight"><span className="small mute">Sounds wrong? Try</span>{a.keyAlts.slice(1, 4).map(g => <button key={keyName(g.key)} className="btn sm" {...hue(g.key.tonic)} onClick={() => save({ ...song!, playKey: undefined, analysis: { ...a, key: g.key, keyAlts: [g, ...a.keyAlts.filter(x => x !== g)] } })}>{keyName(g.key)}</button>)}</div>
             <Used chords={shown} segs={a.chords} name={name} />
           </div>
-          <div className="panel"><div className="row tight">{song?.source === 'youtube' && <button className="btn sm" onClick={() => { tr?.pause(); save({ ...song, analysis: undefined, playKey: undefined }) }}><Ear size={15} />Listen again</button>}<button className={'btn sm ' + (editing ? 'on' : '')} onClick={() => { setEditing(!editing); if (!editing) say('Tap any chord in the chart to correct it.') }}><Pencil size={15} />{editing ? 'Done editing' : 'Correct chords'}</button><button className="btn sm" onClick={exportText}><Download size={15} />Text</button><button className="btn sm" onClick={() => dl(writeMidi(a.chords.flatMap((x, i) => (shown[i] ? [{ t0: x.t0, t1: x.t1, notes: hands[i] }] : [])), Math.round(a.bpm)), 'mid')}><Download size={15} />MIDI</button><button className="btn sm wide" onClick={() => print()}>Print</button></div><p className="small mute">Faded chords are less certain. Trust your ear and correct them.</p></div>
+          <div className="panel"><button className="btn" onClick={() => toStudio().catch(() => say('This song couldn’t be opened in the studio. Storage may be full.'))}><AudioLines size={17} />Open in Studio</button><div className="row tight">{song?.source === 'youtube' && <button className="btn sm" onClick={() => { tr?.pause(); save({ ...song, analysis: undefined, playKey: undefined }) }}><Ear size={15} />Listen again</button>}<button className={'btn sm ' + (editing ? 'on' : '')} onClick={() => { setEditing(!editing); if (!editing) say('Tap any chord in the chart to correct it.') }}><Pencil size={15} />{editing ? 'Done editing' : 'Correct chords'}</button><button className="btn sm" onClick={exportText}><Download size={15} />Text</button><button className="btn sm" onClick={() => dl(writeMidi(a.chords.flatMap((x, i) => (shown[i] ? [{ t0: x.t0, t1: x.t1, notes: hands[i] }] : [])), Math.round(a.bpm)), 'mid')}><Download size={15} />MIDI</button><button className="btn sm wide" onClick={() => print()}>Print</button></div><p className="small mute">Faded chords are less certain. Trust your ear and correct them.</p></div>
         </>}
       </div>
     </div>
