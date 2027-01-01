@@ -3,6 +3,8 @@
 set -e
 mkdir -p shots
 adb install -r out/RitPiano-Android.apk
+# The emulator's own apps sometimes freeze at boot, and their pop-ups would cover the page.
+adb shell settings put global hide_error_dialogs 1
 adb logcat -c
 adb shell am start -W -n com.ritpiano.app/.MainActivity
 sleep 20
@@ -12,6 +14,7 @@ pid=$(adb shell pidof com.ritpiano.app | tr -d '\r')
 # Only this app's own messages count; Android's system processes log unrelated errors.
 adb logcat -d --pid="$pid" > shots/app.txt
 if grep -E "FATAL EXCEPTION|Uncaught" shots/app.txt; then exit 1; fi
+if grep -E "ANR in com.ritpiano.app" shots/logcat.txt; then exit 1; fi
 adb shell uiautomator dump /sdcard/ui.xml
 adb shell cat /sdcard/ui.xml > shots/ui.xml
 grep -q "Key finder" shots/ui.xml
