@@ -1,0 +1,104 @@
+# Builds and smoke-tests every platform. Run it from the Actions tab, or push a tag such as v1.0.0 to also publish a release.
+name: Build apps
+on:
+  workflow_dispatch:
+  push: { tags: ['v*'] }
+permissions: { contents: read }
+concurrency: { group: 'build-${{ github.ref }}', cancel-in-progress: true }
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run dist:win -- --publish never
+      - uses: actions/upload-artifact@v7
+        with: { name: app-windows, path: release/*.exe, if-no-files-found: error }
+
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - run: npm run dist:mac -- --publish never
+      - name: Check the signature and that the app starts
+        run: |
+          set -e
+          hdiutil attach "$(ls release/*arm64*.dmg)" -mountpoint /tmp/dmg -nobrowse
+          cp -R /tmp/dmg/RitPiano.app /tmp/RitPiano.app
+          hdiutil detach /tmp/dmg
+          codesign --verify --deep --strict --verbose=2 /tmp/RitPiano.app
+          /tmp/RitPiano.app/Contents/MacOS/RitPiano > /tmp/app.log 2>&1 &
+          for i in $(seq 1 30); do curl -sf http://localhost:41730/ | grep -q '<title>RitPiano' && ok=1 && break; sleep 1; done
+          sleep 4
+          screencapture -x /tmp/mac.png || true
+          pgrep -f RitPiano.app/Contents/MacOS/RitPiano && [ "$ok" = 1 ] || { cat /tmp/app.log; exit 1; }
+      - uses: actions/upload-artifact@v7
+        with: { name: app-macos, path: release/*.dmg, if-no-files-found: error }
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: check-macos, path: /tmp/mac.png, if-no-files-found: ignore }
+
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: npm }
+      - uses: actions/setup-java@v6
+        with: { distribution: temurin, java-version: 21, cache: gradle }
+      - run: npm ci
+      - run: npx vite build && npx cap sync android
+      - run: chmod +x gradlew && ./gradlew assembleDebug --no-daemon
+        working-directory: android
+      - run: mkdir out && cp android/app/build/outputs/apk/debug/app-debug.apk out/RitPiano-Android.apk
+      - uses: actions/upload-artifact@v7
+        with: { name: app-android, path: out/*.apk, if-no-files-found: error }
+      - name: Allow the emulator to use hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: Check that the app starts
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          script: bash tests/android-smoke.sh
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: check-android, path: shots, if-no-files-found: ignore }
+
+  ios:
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - run: npx vite build && npx cap sync ios
+      - run: xcodebuild -project App.xcodeproj -scheme App -sdk iphonesimulator -configuration Debug CODE_SIGNING_ALLOWED=NO build
+        working-directory: ios/App
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [windows, macos, android]
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    steps:
+      - uses: actions/download-artifact@v8
+        with: { pattern: 'app-*', merge-multiple: true, path: files }
+      - run: gh release create "$GITHUB_REF_NAME" files/* --repo "$GITHUB_REPOSITORY" --title "RitPiano ${GITHUB_REF_NAME#v}" --generate-notes
+        env: { GH_TOKEN: '${{ github.token }}' }

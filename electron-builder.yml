@@ -1,0 +1,15 @@
+appId: com.ritpiano.app
+productName: RitPiano
+directories: { output: release, buildResources: public }
+files: [dist/**, electron/**, package.json, '!node_modules/**']
+win: { target: [{ target: nsis, arch: [x64] }, { target: portable, arch: [x64] }], icon: public/icon-512.png }
+nsis: { oneClick: false, allowToChangeInstallationDirectory: true, artifactName: 'RitPiano-Setup-${version}.${ext}' }
+portable: { artifactName: 'RitPiano-Portable-${version}.${ext}' }
+mac:
+  target: [{ target: dmg, arch: [x64, arm64] }]
+  artifactName: 'RitPiano-Mac-${arch}-${version}.${ext}'
+  icon: public/icon-512.png
+  identity: '-' # ad-hoc signature: Apple Silicon refuses apps with none
+  hardenedRuntime: false
+  category: public.app-category.music
+  extendInfo: { NSMicrophoneUsageDescription: RitPiano listens to your piano or voice to recognise notes and chords. Sound stays on this device. }
