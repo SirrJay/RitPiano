@@ -17,8 +17,12 @@ export interface SynthPatch {
 export interface PluckPatch { k: 'pluck'; bright: number; damp: number; body?: number; a?: number; r: number; det?: number; color?: Color; oct?: number; lvl?: number }
 export interface SamplePatch { k: 'sample'; bank: string; inst: string; a?: number; r?: number; lp?: number; hp?: number; det?: number; layer?: number; oct?: number; vib?: number; color?: Color }
 export interface DrumPatch { k: 'drum'; kick: { f: number; sweep: number; d: number; click: number; drive: number }; snare: { f: number; tone: number; d: number; snap: number }; clap: { d: number; c: number }; hat: { c: number; d: number; metal: number }; tom: { f: number; d: number }; perc: { f: number; d: number }; color?: Color }
-export type Patch = SynthPatch | PluckPatch | SamplePatch | DrumPatch
-export interface Sound { id: string; name: string; group: string; genres: string[]; engine: 'Sampled' | 'Synth' | 'String model' | 'Drum synth'; variations: { id: string; name: string }[] }
+/** A recorded drum kit: several real hits per drum, chosen by how hard you play. */
+export interface KitPatch { k: 'kit'; tune?: number; d?: number; lp?: number; color?: Color }
+/** An instrument inside a SoundFont the user added. */
+export interface FontPatch { k: 'font'; file: string; bank: number; prog: number; color?: Color }
+export type Patch = SynthPatch | PluckPatch | SamplePatch | DrumPatch | KitPatch | FontPatch
+export interface Sound { id: string; name: string; group: string; genres: string[]; engine: 'Sampled' | 'Synth' | 'String model' | 'Drum synth' | 'Recorded drums' | 'SoundFont'; variations: { id: string; name: string }[] }
 
 // ───────────────────────── Sampled instruments ─────────────────────────
 export const BANKS: Record<string, string> = { FluidR3_GM: 'Studio', MusyngKite: 'Concert', FatBoy: 'Vintage' }
@@ -174,14 +178,27 @@ function add<P extends Patch>(name: string, group: string, genres: string, engin
   }
   SOUNDS.push({ id: key, name, group, genres: genres.split(','), engine, variations })
 }
+add<SamplePatch>('Concert Grand (built in)', 'Piano', 'Pop,Ballad,Gospel,Jazz,Classical,Worship', 'Sampled', { k: 'sample', bank: 'local', inst: 'grand' }, TREAT.map(([n, f]) => [n, p => ({ ...p, ...f(p) })]), 'local-grand')
 for (const [group, genres, list] of S) for (const item of list.split(',')) {
   const [inst, name] = item.split('=')
   for (const bank of Object.keys(BANKS)) add<SamplePatch>(`${name} (${BANKS[bank]})`, group, genres, 'Sampled', { k: 'sample', bank, inst }, TREAT.map(([n, f]) => [n, p => ({ ...p, ...f(p) })]), `${bank}-${inst}`)
 }
 for (const [group, name, genres, p] of D) if (p.k === 'synth') add(name, group, genres, 'Synth', p, CHAR); else add(name, group, genres, 'String model', p, PCHAR)
+add<KitPatch>('Recorded Live Kit', 'Drum kits', 'Gospel,Worship,Pop,Rock,Jazz,Highlife,Afrobeats,Funk,R&B', 'Recorded drums', { k: 'kit', color: { rev: 0.08 } }, [
+  ['Original', p => p], ['Tight and dry', p => ({ ...p, d: 0.45, color: {} })], ['Church hall', p => ({ ...p, color: { rev: 0.45 } })], ['Arena', p => ({ ...p, tune: -1, color: { rev: 0.6, drv: 0.15 } })], ['Deep tuned', p => ({ ...p, tune: -3 })], ['High tuned', p => ({ ...p, tune: 3, d: 0.8 })],
+  ['Jazz club', p => ({ ...p, tune: 2, lp: 9000, color: { rev: 0.2 } })], ['Vintage', p => ({ ...p, lp: 5200, color: { drv: 0.25 } })], ['Driven rock', p => ({ ...p, color: { drv: 0.5, rev: 0.2 } })], ['Lo-fi', p => ({ ...p, lp: 6500, d: 0.7, color: { crush: 0.4 } })], ['Gated eighties', p => ({ ...p, d: 0.55, color: { rev: 0.5, drv: 0.2 } })],
+], 'recorded-live-kit')
 for (const [name, genres, p] of KITS) add(name, 'Drum kits', genres, 'Drum synth', p, DCHAR)
 
-export const GROUPS = [...new Set(SOUNDS.map(s => s.group))]
+export const isKit = (s: Sound) => s.group === 'Drum kits'
+/** Put a SoundFont's instruments in the library. Percussion banks (128) join the drum kits. */
+export function addFont(f: { id: string; name: string; presets: { name: string; bank: number; prog: number }[] }) {
+  dropFont(f.id)
+  for (const p of f.presets) { const key = `sf-${f.id}-${p.bank}-${p.prog}`, id = key + '.original'; patches.set(id, { k: 'font', file: f.id, bank: p.bank, prog: p.prog }); SOUNDS.push({ id: key, name: `${p.name} (${f.name})`, group: p.bank === 128 ? 'Drum kits' : 'Your SoundFonts', genres: [], engine: 'SoundFont', variations: [{ id, name: 'Original' }] }) }
+}
+export function dropFont(id: string) { for (let i = SOUNDS.length - 1; i >= 0; i--) if (SOUNDS[i].id.startsWith(`sf-${id}-`)) { SOUNDS[i].variations.forEach(v => patches.delete(v.id)); SOUNDS.splice(i, 1) } }
+
+export const GROUPS = [...new Set(SOUNDS.map(s => s.group)), 'Your SoundFonts']
 export const GENRES = [...new Set(SOUNDS.flatMap(s => s.genres))].sort()
 export const TONES = patches.size
 export const patchOf = (id: string): Patch => patches.get(id) ?? patches.get('analog-warm-pad.original')!

@@ -1,7 +1,7 @@
 // Song library (IndexedDB), online search, decoding and analysis.
 import type { Analysis } from '../analysis/dsp'
 import { audio } from '../audio/engine'
-import { settings } from '../state'
+import { searchYouTube } from './youtube'
 import type { Key } from '../music/theory'
 
 export type SourceId = 'audius' | 'archive' | 'preview' | 'youtube' | 'file'
@@ -41,18 +41,12 @@ const SEARCH: Record<'audius' | 'archive' | 'preview' | 'youtube', (t: string) =
     .map((d: any): Song => ({ id: 'preview-' + d.trackId, source: 'preview', title: d.trackName, artist: d.artistName, art: d.artworkUrl100, duration: 30, url: d.previewUrl, link: d.trackViewUrl, added: Date.now() })),
   archive: async t => (await j(`https://archive.org/advancedsearch.php?q=${q(`title:(${t.replace(/[^\p{L}\p{N} ]/gu, ' ')}) AND mediatype:audio AND format:MP3`)}&fl[]=identifier&fl[]=title&fl[]=creator&sort[]=downloads+desc&rows=10&output=json`)).response.docs
     .map((d: any): Song => ({ id: 'archive-' + d.identifier, source: 'archive', title: String(d.title), artist: [d.creator].flat()[0] ?? 'Internet Archive', art: `https://archive.org/services/img/${d.identifier}`, link: `https://archive.org/details/${d.identifier}`, added: Date.now() })),
-  youtube: async t => {
-    const k = settings.get().ytKey
-    if (!k) return []
-    const d = new DOMParser()
-    return (await j(`https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&videoEmbeddable=true&maxResults=12&q=${q(t)}&key=${q(k)}`)).items
-      .map((v: any): Song => ytSong(v.id.videoId, d.parseFromString(v.snippet.title, 'text/html').body.textContent ?? '', v.snippet.channelTitle))
-  },
+  youtube: async t => (await searchYouTube(t)).map(v => ({ ...ytSong(v.id, v.title, v.by), duration: v.sec })),
 }
 export const searchSource = (s: keyof typeof SEARCH, t: string) => SEARCH[s](t)
 export const ytSong = (id: string, title = 'YouTube video', artist = ''): Song =>
   ({ id: 'yt-' + id, source: 'youtube', title, artist, art: `https://i.ytimg.com/vi/${id}/mqdefault.jpg`, link: `https://www.youtube.com/watch?v=${id}`, added: Date.now() })
-export const ytId = (u: string) => /(?:youtu\.be\/|[?&]v=|\/(?:shorts|embed|live)\/)([\w-]{11})/.exec(u)?.[1] ?? null
+export { ytId } from './youtube'
 
 // ── Loading and analysis ──
 async function resolveArchive(s: Song) {

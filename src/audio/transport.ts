@@ -50,29 +50,31 @@ export class FileTransport implements Transport {
 }
 
 interface YTPlayer { getCurrentTime(): number; getDuration(): number; playVideo(): void; pauseVideo(): void; seekTo(t: number, a: boolean): void; setPlaybackRate(r: number): void; destroy(): void; getVideoData(): { title: string; author: string } }
-declare global { interface Window { YT?: { Player: new (el: HTMLElement, o: object) => YTPlayer }; onYouTubeIframeAPIReady?: () => void; rit?: { desktop: true; platform: string; browseYouTube(): Promise<string | null> } } }
+declare global { interface Window { YT?: { Player: new (el: HTMLElement, o: object) => YTPlayer }; onYouTubeIframeAPIReady?: () => void; rit?: { desktop: true; platform: string; browseYouTube(text?: string): Promise<string | null> } } }
 let api: Promise<void> | null = null
 const loadYT = () => (api ??= new Promise<void>((ok, no) => {
+  if (window.YT?.Player) { ok(); return }
   window.onYouTubeIframeAPIReady = () => ok()
   const s = document.createElement('script')
   s.src = 'https://www.youtube.com/iframe_api'; s.onerror = () => { api = null; no(new Error('YouTube could not be reached. Check your connection.')) }
   document.head.append(s)
 }))
-const YT_ERR: Record<number, string> = { 100: 'This video was removed or is private.', 101: 'The owner doesn’t allow this video to play in other apps. Try another upload of the song.', 150: 'The owner doesn’t allow this video to play in other apps. Try another upload of the song.', 153: 'YouTube refused to play the video in this app.' }
+export class VideoBlocked extends Error {}
+const YT_ERR: Record<number, string> = { 2: 'That YouTube link isn’t valid.', 5: 'YouTube couldn’t play this video here.', 100: 'This video was removed or is private.', 101: 'The owner doesn’t allow this video to play in other apps. Try another upload of the song.', 150: 'The owner doesn’t allow this video to play in other apps. Try another upload of the song.', 153: 'YouTube refused to play the video in this app.' }
 
 export class YouTubeTransport implements Transport {
   playing = false; canPitch = false; duration = 0; onState?: () => void; onEnded?: () => void
   private p!: YTPlayer; private loop: [number, number] | null = null; private iv = 0; private base = 0; private at = 0; private rate = 1
   title = ''; author = ''
   static async create(el: HTMLElement, id: string) {
-    await loadYT()
+    await Promise.race([loadYT(), new Promise<never>((_, no) => setTimeout(() => no(new Error('YouTube is taking too long to answer. Check your connection and try again.')), 20000))])
     const y = new YouTubeTransport()
     await new Promise<void>((ok, no) => {
       y.p = new window.YT!.Player(el, {
         videoId: id, width: '100%', height: '100%', playerVars: { playsinline: 1, rel: 0, origin: location.origin },
         events: {
           onReady: () => ok(),
-          onError: (e: { data: number }) => no(new Error(YT_ERR[e.data] ?? 'YouTube could not play this video.')),
+          onError: (e: { data: number }) => no(new VideoBlocked(YT_ERR[e.data] ?? 'YouTube could not play this video.')),
           onStateChange: (e: { data: number }) => { y.playing = e.data === 1; y.duration = y.p.getDuration() || y.duration; y.mark(); y.onState?.(); if (e.data === 0) y.onEnded?.() },
         },
       })

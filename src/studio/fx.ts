@@ -93,3 +93,5 @@ export const CHAINS: [string, [string, string?][]][] = [
   ['Gospel choir', [['eq', 'Vocal clarity'], ['comp', 'Glue'], ['double', 'Chorus lift'], ['reverb', 'Concert hall']]], ['Acoustic guitar', [['eq', 'Remove mud'], ['comp', 'Glue'], ['excite', 'Vocal sheen'], ['reverb', 'Room']]], ['Electric guitar', [['gate', 'Vocal'], ['amp', 'Blues crunch'], ['delay', 'Dotted eighth'], ['reverb', 'Room']]],
   ['Drum bus', [['comp', 'Drum punch'], ['sat', 'Tube warmth'], ['eq', 'Punchy kick and bass']]], ['Bass', [['comp', 'Steady bass'], ['sat', 'Bass grit'], ['eq', 'Punchy kick and bass']]], ['Lo-fi', [['tape', 'Cassette'], ['crush', 'Dust'], ['wah', 'Underwater']]], ['Master', [['eq', 'Air'], ['comp', 'Glue'], ['wide', 'Wide master'], ['limit', 'Streaming']]],
 ]
+
+export const makeFx = (type: string, preset?: string) => ({ id: crypto.randomUUID().slice(0, 8), type, on: true, p: { ...defaults(type), ...(PLUGIN[type].presets.find(x => x[0] === preset)?.[1] ?? {}) } })

@@ -7,7 +7,10 @@ import { CHORD_BY_ID, SCALE_BY_ID, keyName, mod12, pcHue, pcName, signature, spe
 export const hue = (pc: number, style: CSSProperties = {}) => ({ 'data-h': '', style: { '--h': pcHue(pc), ...style } as CSSProperties })
 
 export function Seg<T extends string | number>({ value, onChange, options, label }: { value: T; onChange: (v: T) => void; options: [T, ReactNode][]; label: string }) {
-  return <div className="seg" role="group" aria-label={label}>{options.map(([v, t]) => <button key={v} aria-pressed={v === value} onClick={() => onChange(v)}>{t}</button>)}</div>
+  const box = useRef<HTMLDivElement>(null)
+  // Keep the chosen tab in sight on narrow screens, without moving the page.
+  useEffect(() => { const b = box.current!, x = b.querySelector<HTMLElement>('[aria-pressed=true]'); if (x && b.scrollWidth > b.clientWidth) b.scrollLeft = x.offsetLeft - b.offsetLeft - (b.clientWidth - x.offsetWidth) / 2 }, [value])
+  return <div className="seg" ref={box} role="group" aria-label={label}>{options.map(([v, t]) => <button key={v} aria-pressed={v === value} onClick={() => onChange(v)}>{t}</button>)}</div>
 }
 export function Slide({ label, value, min, max, step = 1, onChange, show = String }: { label: string; value: number; min: number; max: number; step?: number; onChange: (v: number) => void; show?: (v: number) => string }) {
   return <label className="slide">{label}<input type="range" min={min} max={max} step={step} value={value} onChange={e => onChange(+e.target.value)} /><output>{show(value)}</output></label>

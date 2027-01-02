@@ -19,7 +19,7 @@ if grep -E "ANR in com.ritpiano.app" shots/logcat.txt; then exit 1; fi
 for i in $(seq 1 12); do
   adb shell uiautomator dump /sdcard/ui.xml || true
   adb shell cat /sdcard/ui.xml > shots/ui.xml || true
-  if grep -q "Key finder" shots/ui.xml; then echo "The page is showing."; exit 0; fi
+  if grep -Eq "Key finder|Practice" shots/ui.xml; then echo "The page is showing."; exit 0; fi
   if grep -q "RitPiano isn't responding" shots/ui.xml; then echo "RitPiano froze."; exit 1; fi
   # Another app's pop-up that opened before the setting above: tap its Wait button.
   at=$(sed -nE 's/.*text="Wait"[^>]*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\1 \2 \3 \4/p' shots/ui.xml)

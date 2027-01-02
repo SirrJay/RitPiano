@@ -16,22 +16,24 @@ export class Ctx {
   v(semi: number, type = 'maj', vo: Voicing = 'close') { return voice(this.c(semi, type), vo, 60) }
   /** Smoothly connected voicings for a progression. */
   lead(...cs: [number, string][]) { let p: number[] | null = null; return cs.map(([s, t]) => (p = voiceLead(this.c(s, t), p))) }
+  /** Two hands: one bass note, then the right hand, all in half steps above the tonic. */
+  h(bass: number, ...r: number[]) { return [36 + ((this.k.tonic + bass) % 12 + 12) % 12, ...r.map(x => this.base + x)] }
   run(scale: string, up = true) { const n = SCALE_BY_ID[scale].intervals.length, a = Array.from({ length: n + 1 }, (_, i) => [this.d(i + 1, scale)]); return up ? a : [...a, ...a.slice(0, -1).reverse()] }
 }
-type T = string | ((c: Ctx) => string)
+export type T = string | ((c: Ctx) => string)
 export type Step =
   | { t: 'read'; h: T; p: T; show?: (c: Ctx) => number[]; hear?: (c: Ctx) => number[][]; fingers?: (c: Ctx) => number[] }
   | { t: 'play'; h: T; p: T; seq: (c: Ctx) => number[][]; fingers?: (c: Ctx) => (number | undefined)[] }
   | { t: 'quiz'; q: T; a: T[]; c: number; why: T; hear?: (c: Ctx) => number[][] }
   | { t: 'go'; h: T; p: T; to: string; label: string }
-export interface Lesson { id: string; title: string; mode?: 'minor'; steps: Step[] }
+export interface Lesson { id: string; title: string; mode?: 'minor'; /** Always taught in this key. */ tonic?: number; steps: Step[] }
 export interface Unit { id: string; stage: string; title: string; about: string; lessons: Lesson[] }
 export const text = (t: T, c: Ctx) => (typeof t === 'string' ? t : t(c))
 
-const read = (h: T, p: T, show?: (c: Ctx) => number[], hear?: (c: Ctx) => number[][]): Step => ({ t: 'read', h, p, show, hear })
-const play = (h: T, p: T, seq: (c: Ctx) => number[][], fingers?: (c: Ctx) => (number | undefined)[]): Step => ({ t: 'play', h, p, seq, fingers })
-const quiz = (q: T, a: T[], c: number, why: T, hear?: (c: Ctx) => number[][]): Step => ({ t: 'quiz', q, a, c, why, hear })
-const go = (h: T, p: T, to: string, label: string): Step => ({ t: 'go', h, p, to, label })
+export const read = (h: T, p: T, show?: (c: Ctx) => number[], hear?: (c: Ctx) => number[][]): Step => ({ t: 'read', h, p, show, hear })
+export const play = (h: T, p: T, seq: (c: Ctx) => number[][], fingers?: (c: Ctx) => (number | undefined)[]): Step => ({ t: 'play', h, p, seq, fingers })
+export const quiz = (q: T, a: T[], c: number, why: T, hear?: (c: Ctx) => number[][]): Step => ({ t: 'quiz', q, a, c, why, hear })
+export const go = (h: T, p: T, to: string, label: string): Step => ({ t: 'go', h, p, to, label })
 
 export const UNITS: Unit[] = [
   { id: 'start', stage: 'Beginner', title: 'Meet the keyboard', about: 'Posture, note names, finger numbers and your first melody.', lessons: [

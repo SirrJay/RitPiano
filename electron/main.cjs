@@ -5,7 +5,7 @@ const http = require('node:http'), fs = require('node:fs'), path = require('node
 const ROOT = path.join(__dirname, '..', 'dist')
 const PORT = 41730 // fixed, because saved songs and progress belong to this address
 const ORIGIN = `http://localhost:${PORT}`
-const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json', '.pno': 'application/octet-stream' }
+const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json', '.pno': 'application/octet-stream' }
 let win
 
 function serve() {
@@ -29,11 +29,14 @@ function create() {
   })
   win.webContents.setWindowOpenHandler(({ url }) => { if (/^https:/.test(url)) void shell.openExternal(url); return { action: 'deny' } })
   win.webContents.on('will-navigate', (e, u) => { if (!isApp(u)) { e.preventDefault(); if (/^https:/.test(u)) void shell.openExternal(u) } })
+  // Bluetooth MIDI: connect to the first MIDI keyboard that answers, or give up after 20 seconds.
+  win.webContents.on('select-bluetooth-device', (e, list, pick) => { e.preventDefault(); clearTimeout(bt.timer); bt.pick = pick; if (list.length) { bt.pick = null; pick(list[0].deviceId) } else bt.timer = setTimeout(() => { if (bt.pick) { bt.pick = null; pick('') } }, 20000) })
   void win.loadURL(ORIGIN)
 }
+const bt = { pick: null, timer: null }
 
 /** A normal YouTube window. Choosing a video hands its link back to the app. */
-ipcMain.handle('browse-youtube', e => {
+ipcMain.handle('browse-youtube', (e, text) => {
   if (!isApp(e.senderFrame.url)) return null
   return new Promise(done => {
     const y = new BrowserWindow({ parent: win, width: 1100, height: 760, title: 'Choose a video', autoHideMenuBar: true, webPreferences: { sandbox: true, contextIsolation: true, partition: 'persist:youtube' } })
@@ -42,7 +45,7 @@ ipcMain.handle('browse-youtube', e => {
     y.webContents.on('did-navigate', check); y.webContents.on('did-navigate-in-page', check); y.webContents.on('did-start-navigation', d => d.isMainFrame && check(null, d.url))
     y.webContents.setWindowOpenHandler(() => ({ action: 'deny' })); y.webContents.setAudioMuted(true)
     y.on('closed', () => { if (!sent) done(null) })
-    void y.loadURL('https://www.youtube.com/')
+    void y.loadURL(text ? 'https://www.youtube.com/results?search_query=' + encodeURIComponent(String(text)) : 'https://www.youtube.com/')
   })
 })
 
@@ -50,7 +53,7 @@ if (!app.requestSingleInstanceLock()) app.quit()
 else {
   app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus() } })
   app.whenReady().then(async () => {
-    const s = session.defaultSession, allow = ['media', 'midi', 'midiSysex', 'display-capture', 'fullscreen', 'clipboard-sanitized-write', 'persistent-storage']
+    const s = session.defaultSession, allow = ['media', 'midi', 'midiSysex', 'display-capture', 'fullscreen', 'clipboard-sanitized-write', 'persistent-storage', 'speaker-selection', 'screen-wake-lock']
     s.setPermissionRequestHandler((wc, p, cb, d) => cb(allow.includes(p) && (isApp(d.requestingUrl) || p === 'fullscreen')))
     s.setPermissionCheckHandler((wc, p, origin) => allow.includes(p) && isApp(origin))
     // "Listen to this tab" captures the app's own sound directly: no picker, no screen-recording permission.

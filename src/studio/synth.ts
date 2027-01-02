@@ -1,6 +1,9 @@
 // Plays patches on any audio context: live, or offline when exporting.
 import { midiToFreq } from '../music/theory'
-import { BANK_URL, type Color, type DrumPatch, type Patch, type PluckPatch, type SamplePatch, type SynthPatch } from './sounds'
+import { pianoSamples } from '../audio/engine'
+import { openFont, type Font, type Zone as FontZone } from './sf2'
+import KIT from '../drums/acoustic.json'
+import { BANK_URL, type Color, type DrumPatch, type FontPatch, type KitPatch, type Patch, type PluckPatch, type SamplePatch, type SynthPatch } from './sounds'
 
 export interface Voice { release(t: number): void; kill(t: number): void }
 const noiseOf = new WeakMap<BaseAudioContext, AudioBuffer>()
@@ -33,7 +36,7 @@ export function loadSamples(p: SamplePatch): Promise<Zone> {
   const key = p.bank + '/' + p.inst
   let z = zones.get(key)
   if (!z) {
-    z = (async () => {
+    z = p.bank === 'local' ? pianoSamples().then(m => { loaded.set(key, m); gains.set(key, leveller(m)); return m }) : (async () => {
       const url = `${BANK_URL}/${key}-mp3.js`, cache = 'caches' in globalThis ? await caches.open('rit-instruments').catch(() => null) : null
       let r = await cache?.match(url)
       if (!r) { r = await fetch(url); if (!r.ok) throw new Error(String(r.status)); await cache?.put(url, r.clone()).catch(() => {}) }
@@ -49,15 +52,76 @@ export function loadSamples(p: SamplePatch): Promise<Zone> {
       if (!out.size) throw new Error('empty')
       loaded.set(key, out); gains.set(key, leveller(out))
       // Keep memory in check on phones: drop the instrument loaded longest ago.
-      if (loaded.size > keep.n) { const old = loaded.keys().next().value!; loaded.delete(old); zones.delete(old) }
+      if (loaded.size > keep.n) { const old = [...loaded.keys()].find(k => k !== 'local/grand')!; loaded.delete(old); zones.delete(old) }
       return out
     })()
     z.catch(() => zones.delete(key)); zones.set(key, z)
   }
   return z
 }
-export const prepare = (p: Patch): Promise<unknown> => (p.k === 'sample' ? loadSamples(p) : Promise.resolve())
-export const isReady = (p: Patch) => p.k !== 'sample' || loaded.has(p.bank + '/' + p.inst)
+export const prepare = (p: Patch): Promise<unknown> => (p.k === 'sample' ? loadSamples(p) : p.k === 'kit' ? loadKit() : p.k === 'font' ? loadFont(p) : Promise.resolve())
+export const isReady = (p: Patch) => (p.k === 'sample' ? loaded.has(p.bank + '/' + p.inst) : p.k === 'kit' ? !!kit : p.k === 'font' ? fonts.has(fontId(p)) : true)
+
+// ── Recorded drum kit: every hit lives in one file ──
+let kit: { b: AudioBuffer; shift: number } | null = null, kitP: Promise<void> | null = null
+const loadKit = () => (kitP ??= (async () => {
+  const r = await fetch(import.meta.env.BASE_URL + 'drums/acoustic.pno')
+  if (!r.ok) throw new Error(String(r.status))
+  const b = await new OfflineAudioContext(1, 1, 44100).decodeAudioData(await r.arrayBuffer()), x = b.getChannelData(0)
+  // Decoders pad MP3 differently. The file opens with a click at a known place, which gives the exact shift. Stop before the first drum, which is louder.
+  let at = 0; for (let i = 0; i < 5200; i++) if (Math.abs(x[i]) > Math.abs(x[at])) at = i
+  kit = { b, shift: at - 2205 }
+})().catch(e => { kitP = null; throw e }))
+type Hit = [piece: keyof typeof KIT, rate: number, gain: number, pan: number, d?: number]
+const HITS: Record<number, Hit> = {
+  35: ['kick', 0.92, 1, 0], 36: ['kick', 1, 1, 0], 38: ['snare', 1, 0.85, 0.05], 40: ['rimshot', 1, 0.85, 0.05], 37: ['cross', 1, 0.6, 0.05], 42: ['hatc', 1, 0.42, -0.28], 22: ['hatc', 1, 0.5, -0.28], 44: ['hatp', 1, 0.4, -0.28], 46: ['hato', 1, 0.45, -0.28], 26: ['hath', 1, 0.45, -0.28],
+  50: ['tomh', 1.12, 0.85, -0.2], 48: ['tomh', 1, 0.85, -0.12], 47: ['tomh', 0.84, 0.9, 0.05], 45: ['toml', 1.2, 0.9, 0.18], 43: ['toml', 1, 0.95, 0.28], 41: ['toml', 0.86, 1, 0.34], 49: ['crash', 1, 0.6, -0.34], 57: ['crash2', 1, 0.6, 0.36], 55: ['crash', 1.5, 0.5, -0.1, 0.35], 52: ['crash2', 0.82, 0.55, 0.2, 0.7], 51: ['ride', 1, 0.45, 0.32], 59: ['ride', 1, 0.5, 0.32], 53: ['bell', 1, 0.45, 0.32],
+  54: ['tamb', 1, 0.4, 0.2], 56: ['cowbell', 1, 0.45, -0.1], 60: ['slap', 1.35, 0.55, -0.15], 61: ['conga', 1.35, 0.6, -0.05], 62: ['slap', 1, 0.6, 0.12], 63: ['conga', 1, 0.7, 0.15], 64: ['tumba', 1, 0.75, 0.25], 65: ['tomh', 1.5, 0.7, -0.1, 0.5], 66: ['tomh', 1.3, 0.7, 0, 0.6], 67: ['agogoh', 1, 0.4, -0.2], 68: ['agogol', 1, 0.4, -0.2], 69: ['shaker', 1.2, 0.35, 0.25], 70: ['shaker', 1, 0.4, 0.25], 75: ['claves', 1, 0.45, 0.1], 76: ['claves', 0.72, 0.5, 0.1], 77: ['claves', 0.55, 0.5, 0.1],
+}
+const turn = new Map<string, number>()
+function recorded(c: BaseAudioContext, out: AudioNode, p: KitPatch, n: number, t: number, vel: number): Voice | null {
+  if (!kit) { void loadKit().catch(() => {}); return null }
+  const h = HITS[n]
+  if (!h) return drum(c, out, CLAP, n, t, vel)
+  const [id, rate, gain, pan, short = 1] = h, all = KIT[id] as number[][], top = Math.max(...all.map(x => x[2])), lv = Math.max(1, Math.min(top, Math.ceil(vel * top))), set = all.filter(x => x[2] === lv), k = (turn.get(id) ?? -1) + 1, [at, len] = set[k % set.length]
+  turn.set(id, k)
+  const s = c.createBufferSource(), g = c.createGain(), q = c.createStereoPanner(), r = rate * 2 ** ((p.tune ?? 0) / 12), sec = (len / 44100 / r), v = gain * vel ** 1.5 * 0.95, cymbal = /hat|crash|ride|bell/.test(id)
+  s.buffer = kit.b; s.playbackRate.value = cymbal ? rate : r; q.pan.value = pan; g.gain.setValueAtTime(v, t)
+  const d = (cymbal ? Math.max(0.7, p.d ?? 1) : p.d ?? 1) * short
+  if (d < 1) g.gain.setTargetAtTime(0, t + sec * d * 0.3, sec * d * 0.16)
+  let into: AudioNode = g
+  if (p.lp) { const f = c.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = p.lp; f.connect(g); into = f }
+  s.connect(into); g.connect(q).connect(out); s.start(t, Math.max(0, (at + kit.shift) / 44100), len / 44100)
+  return { release() {}, kill(x) { g.gain.cancelScheduledValues(x); g.gain.setTargetAtTime(0, x, 0.025); try { s.stop(x + 0.2) } catch { /* ended */ } } }
+}
+const CLAP: DrumPatch = { k: 'drum', kick: { f: 52, sweep: 90, d: 0.26, click: 0.5, drive: 0.15 }, snare: { f: 190, tone: 0.5, d: 0.18, snap: 0.7 }, clap: { d: 0.16, c: 1500 }, hat: { c: 7500, d: 0.05, metal: 0.5 }, tom: { f: 130, d: 0.3 }, perc: { f: 420, d: 0.18 } }
+
+// ── SoundFonts ──
+interface Loaded { z: FontZone[]; f: Font; bufs: Map<string, AudioBuffer> }
+const fonts = new Map<string, Loaded>(), fontId = (p: FontPatch) => [p.file, p.bank, p.prog].join()
+async function loadFont(p: FontPatch) {
+  const id = fontId(p); if (fonts.has(id)) return
+  const f = await openFont(p.file), z = f.zones(p.bank, p.prog), bufs = new Map<string, AudioBuffer>()
+  for (const x of z) { const k = [x.s, x.e].join(); if (bufs.has(k)) continue; const d = f.pcm(x), b = new AudioBuffer({ length: d.length, numberOfChannels: 1, sampleRate: Math.max(3000, Math.min(192000, x.rate || 44100)) }); b.copyToChannel(d, 0); bufs.set(k, b) }
+  fonts.set(id, { z, f, bufs })
+}
+function font(c: BaseAudioContext, out: AudioNode, p: FontPatch, m: number, t: number, vel: number): Voice | null {
+  const L = fonts.get(fontId(p))
+  if (!L) { void loadFont(p).catch(() => {}); return null }
+  const v7 = Math.max(1, Math.round(vel * 127)), zs = L.z.filter(z => m >= z.lo && m <= z.hi && v7 >= z.vlo && v7 <= z.vhi), all: { g: GainNode; s: AudioBufferSourceNode; r: number }[] = []
+  for (const z of zs.slice(0, 8)) {
+    const s = c.createBufferSource(), g = c.createGain(), q = c.createStereoPanner(), f = c.createBiquadFilter(), v = vel ** 1.6 * z.att * 0.7, t1 = t + Math.max(0.001, z.a), t2 = t1 + z.h
+    s.buffer = L.bufs.get([z.s, z.e].join())!; s.detune.value = (m - z.root) * z.scale + z.tune; q.pan.value = z.pan; f.type = 'lowpass'; f.frequency.value = Math.min(z.fc, c.sampleRate / 2 - 100)
+    if (z.loop && z.le > z.ls + 4) { s.loop = true; s.loopStart = z.ls / s.buffer.sampleRate; s.loopEnd = z.le / s.buffer.sampleRate }
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(v, t1); g.gain.setValueAtTime(v, t2); g.gain.setTargetAtTime(v * z.sus, t2, Math.max(0.005, z.d / 5))
+    s.connect(f).connect(g).connect(q).connect(out); s.start(t); all.push({ g, s, r: z.r })
+  }
+  if (!all.length) return null
+  return { release(x) { if (p.bank === 128) return; for (const { g, s, r } of all) { const a = Math.max(x, t + 0.005); g.gain.cancelAndHoldAtTime?.(a); g.gain.setTargetAtTime(0, a, Math.max(0.01, r / 5)); try { s.stop(a + r + 0.15) } catch { /* ended */ } } }, kill(x) { for (const { g, s } of all) { g.gain.cancelScheduledValues(x); g.gain.setTargetAtTime(0, x, 0.01); try { s.stop(x + 0.08) } catch { /* ended */ } } } }
+}
+/** A closed or pedalled hi-hat stops an open one, as on a real kit. */
+const ringing = new WeakMap<AudioNode, Voice>()
+function hat(out: AudioNode, n: number, t: number, v: Voice | null) { if (n === 42 || n === 44 || n === 46 || n === 22 || n === 26) { ringing.get(out)?.kill(t); if (v && (n === 46 || n === 26)) ringing.set(out, v); else ringing.delete(out) } return v }
 
 // ── Plucked strings (Karplus–Strong), rendered once per note ──
 const plucks = new Map<string, Float32Array<ArrayBuffer>>()
@@ -88,7 +152,9 @@ function pluck(p: PluckPatch, midi: number, sr: number) {
 
 /** Start a note. Call `release` when the key goes up. */
 export function play(c: BaseAudioContext, out: AudioNode, p: Patch, midi: number, t: number, vel: number): Voice | null {
-  if (p.k === 'drum') return drum(c, out, p, midi, t, vel)
+  if (p.k === 'drum') return hat(out, midi, t, drum(c, out, p, midi, t, vel))
+  if (p.k === 'kit') return hat(out, midi, t, recorded(c, out, p, midi, t, vel))
+  if (p.k === 'font') return font(c, out, p, midi, t, vel)
   midi += (p.oct ?? 0) * 12
   const g = c.createGain(), srcs: AudioScheduledSourceNode[] = []
   g.connect(out)

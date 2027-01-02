@@ -7,7 +7,7 @@ export default defineConfig({
   plugins: [react(), VitePWA({
     registerType: 'autoUpdate', injectRegister: null,
     includeAssets: ['icon.svg', 'icon-192.png', 'icon-512.png', 'worklets.js'],
-    workbox: { globPatterns: ['**/*.{js,css,html,woff2,pno,svg,png}'], maximumFileSizeToCacheInBytes: 5e6 },
+    workbox: { globPatterns: ['**/*.{js,mjs,css,html,woff2,pno,svg,png}'], maximumFileSizeToCacheInBytes: 5e6 },
     manifest: {
       name: 'RitPiano', short_name: 'RitPiano', description: 'Learn piano in every key, and play along with the chords of any song.',
       display: 'standalone', start_url: './', scope: './', background_color: '#15171c', theme_color: '#15171c', orientation: 'any', categories: ['music', 'education'],

@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, AudioLines, Download, Ear, ExternalLink, Pause, Pencil, Play, Repeat, SkipBack } from '../ui/icons'
 import { clearStage, credit, go, say, settings, setBest, showNotes, stage } from '../state'
-import { SOURCE_NAME, analyseAudio, getSong, loadAudio, mono, pending, putSong, type Song } from '../services/songs'
-import { FileTransport, YouTubeTransport, type Transport } from '../audio/transport'
+import { SOURCE_NAME, analyseAudio, getSong, loadAudio, mono, pending, putSong, ytSong, type Song } from '../services/songs'
+import { FileTransport, VideoBlocked, YouTubeTransport, type Transport } from '../audio/transport'
+import { searchYouTube, type Video } from '../services/youtube'
+import { openSong } from './Songs'
 import { LiveEar, canCaptureComputer, capture, holding, input, type Capture } from '../audio/input'
 import { CHORD_TYPES, chordName, chordPcs, keyName, mod12, pcHue, pcName, roman, simplify, transposeChord, spelling, voiceLead, type Chord, type Spelling } from '../music/theory'
 import type { ChordSeg } from '../analysis/dsp'
@@ -30,7 +32,7 @@ function makeBars(s: Song): Bar[] {
 const fmt = (t: number) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`
 
 export function Player({ id }: { id: string }) {
-  const [song, setSong] = useState<Song | null>(null), [tr, setTr] = useState<Transport | null>(null), [step, setStep] = useState<{ m: string; p: number } | null>({ m: 'Opening', p: 0 }), [err, setErr] = useState('')
+  const [song, setSong] = useState<Song | null>(null), [other, setOther] = useState<Video[] | null>(null), [tr, setTr] = useState<Transport | null>(null), [step, setStep] = useState<{ m: string; p: number } | null>({ m: 'Opening', p: 0 }), [err, setErr] = useState('')
   const [playing, setPlaying] = useState(false), [cur, setCur] = useState(-1), [barI, setBarI] = useState(0), [rate, setRate] = useState(1), [loop, setLoop] = useState<[number, number] | null>(null), [loopPick, setLoopPick] = useState<number | null>(null), [arm, setArm] = useState(false)
   const [mode, setMode] = useState<'song' | 'keys'>('song'), [edit, setEdit] = useState<number | null>(null), [editing, setEditing] = useState(false), [score, setScore] = useState<{ hit: number; all: number }>({ hit: 0, all: 0 })
   const { simple, numerals, song: vol } = settings.use(s => s), video = useRef<HTMLVideoElement>(null), sound = useRef<AudioBuffer | null>(null), yt = useRef<HTMLDivElement>(null), head = useRef<HTMLDivElement>(null), nextBar = useRef<HTMLElement>(null), clock = useRef<HTMLSpanElement>(null), chart = useRef<HTMLDivElement>(null)
@@ -63,7 +65,7 @@ export function Player({ id }: { id: string }) {
         if (!s.analysis) { const a = await analyseAudio(mono(buf), buf.sampleRate, (m, p) => !dead && setStep({ m, p })); if (!dead) save({ ...s, analysis: a }) }
       }
       if (!dead) setStep(null)
-    })().catch(e => { if (!dead) { setErr((e as Error).message); setStep(null) } })
+    })().catch(e => { if (!dead) { setErr((e as Error).message); setStep(null); const s = pending.get(id); if (e instanceof VideoBlocked && s && s.title !== 'YouTube video') void searchYouTube(`${s.title} ${/lyric|cover/i.test(s.title) ? '' : 'lyrics'}`.trim()).then(v => !dead && setOther(v.filter(x => 'yt-' + x.id !== id).slice(0, 6))).catch(() => {}) } })
     return () => { dead = true; cap.current?.stop(false); t?.dispose(); if (url) URL.revokeObjectURL(url); clearStage(); input.set({ shift: 0 }) }
   }, [id, save])
 
@@ -184,7 +186,7 @@ export function Player({ id }: { id: string }) {
         <span className="small mute">{[song?.artist, song && SOURCE_NAME[song.source]].filter(Boolean).join(' · ')}{song?.link && <> · <a href={song.link} target="_blank" rel="noreferrer">Original <ExternalLink size={12} /></a></>}</span></div>
       {orig && playKey && <div className="row"><span className="small mute wide">Song is in {keyName(orig)}. Play in</span><KeyPicker label="Play this song in" value={playKey} onChange={k => save({ ...song!, playKey: { tonic: k.mode === orig.mode ? k.tonic : mod12(k.tonic + (orig.mode === 'minor' ? 9 : 3)), mode: orig.mode } })} /></div>}
     </div>
-    {err && <div className="empty"><p role="alert">{err}</p><button className="btn" onClick={() => go('songs')}>Choose another song</button></div>}
+    {err && <div className="empty"><p role="alert">{err}</p>{other && other.length > 0 && <><h3>Other uploads to try</h3><div className="list" style={{ width: '100%' }}>{other.map(v => <button key={v.id} className="item" onClick={() => openSong(ytSong(v.id, v.title, v.by))}><img className="art" src={`https://i.ytimg.com/vi/${v.id}/mqdefault.jpg`} alt="" /><span className="t"><b>{v.title}</b><span className="small mute">{v.by}</span></span></button>)}</div></>}<button className="btn" onClick={() => go('songs')}>Choose another song</button></div>}
     {step && !err && <div className="panel" role="status"><p>{step.m}…</p><div className="bar"><i style={{ width: `${step.p * 100}%` }} /></div></div>}
     <div className="player">
       <div className="stagebox">

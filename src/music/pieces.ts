@@ -1,8 +1,9 @@
 // Public-domain repertoire. Melody and chords are stored once; the left hand is arranged to the player's level.
 import { CHORD_TYPES, mod12, voice, type Chord, type Key } from './theory'
+import { GENRE_OF, MORE, type Genre } from './more'
 
 export interface RollNote { m: number; t: number; d: number; hand: 'L' | 'R'; v?: number }
-export interface Score { title: string; bpm: number; meter: number; notes: RollNote[]; length: number; chords: { t: number; c: Chord }[] }
+export interface Score { title: string; bpm: number; meter: number; notes: RollNote[]; length: number; chords: { t: number; c: Chord }[]; /** Beats before the first full bar. */ pickup?: number }
 export type LeftHand = 'none' | 'root' | 'block' | 'broken' | 'alberti' | 'octaves' | 'stride'
 export const LEFT_HANDS: { id: LeftHand; name: string; level: number }[] = [
   { id: 'none', name: 'Melody only', level: 1 }, { id: 'root', name: 'Single bass notes', level: 1 }, { id: 'block', name: 'Block chords', level: 2 },
@@ -17,7 +18,7 @@ export function parseChord(s: string): Chord | null {
   const m = /^([A-G])([#b]?)([^/]*)(?:\/([A-G])([#b]?))?$/.exec(s)
   if (!m) return null
   const pc = (l: string, a: string) => mod12(LET[l] + (a === '#' ? 1 : a === 'b' ? -1 : 0))
-  return { root: pc(m[1], m[2]), type: TYPE_ALIAS[m[3]] ?? CHORD_TYPES.find(t => t.symbol === m[3])?.id ?? 'maj', bass: m[4] ? pc(m[4], m[5]) : undefined }
+  return { root: pc(m[1], m[2]), type: TYPE_ALIAS[m[3]] ?? CHORD_TYPES.find(t => t.symbol === m[3] || t.id === m[3])?.id ?? 'maj', bass: m[4] ? pc(m[4], m[5]) : undefined }
 }
 const seq = (rows: string[], each: (n: number[], i: number) => RollNote[]) => rows.flatMap((r, i) => each(r.split(' ').map(parseNote), i))
 
@@ -67,7 +68,9 @@ export const PIECES: Piece[] = [
       ...[0, 4, 7, 9, 10, 9, 7, 4].map((x, i): RollNote => ({ m: 36 + r + x, t: b * 4 + i / 2, d: 0.5, hand: 'L' })),
       ...(b % 2 === 0 ? [[75, 0, 0.5], [76, 0.5, 0.5], [79, 1, 1], [82, 2.5, 0.5], [79, 3, 1]] : [[72, 0, 0.5], [75, 0.5, 0.5], [72, 1.5, 0.5], [70, 2, 1], [72, 3, 1]]).map(([m, t, d]): RollNote => ({ m: m + (r === 5 && b % 2 === 0 ? -7 + 5 : 0) + (r === 7 ? -5 : 0), t: b * 4 + t, d, hand: 'R' })),
     ]) },
+  ...MORE,
 ]
+export const genreOf = (p: Piece): Genre => (p as { genre?: Genre }).genre ?? GENRE_OF[p.id]
 
 export function leftHand(c: Chord, t: number, d: number, meter: number, style: LeftHand): RollNote[] {
   const close = voice({ root: c.root, type: c.type }, 'close', 50).slice(0, 4), r = close[0], low = (c.bass === undefined ? r : 36 + c.bass) - (r > 47 ? 12 : 0)
@@ -105,11 +108,11 @@ export function arrange(p: Piece, tonic: number, lh: LeftHand = p.lh ?? 'block')
       const tc: Chord = { root: mod12(c.root + sh), type: c.type, bass: c.bass === undefined ? undefined : mod12(c.bass + sh) }
       chords.push({ t: at, c: tc })
       // Keep the left hand below the melody so the hands never fight for a key.
-      const top = Math.min(...notes.filter(n => n.hand === 'R' && n.t < at + d && n.t + n.d > at).map(n => n.m), 127), L = leftHand(tc, at, d, p.meter, lh), drop = Math.max(...L.map(n => n.m), 0) >= top ? 12 : 0
+      const top = Math.min(...notes.filter(n => n.hand === 'R' && n.t < at + d && n.t + n.d > at).map(n => n.m), 127), L = leftHand(tc, at, d, p.meter, lh), drop = Math.max(...L.map(n => n.m), 0) >= top && Math.min(...L.map(n => n.m)) >= 36 ? 12 : 0
       notes.push(...L.map(n => ({ ...n, m: n.m - drop })))
     })
   })
-  return { title: p.title, bpm: p.bpm, meter: p.meter, notes: notes.sort((a, b) => a.t - b.t), length, chords }
+  return { title: p.title, bpm: p.bpm, meter: p.meter, notes: notes.sort((a, b) => a.t - b.t), length, chords, ...(pick ? { pickup: pick } : {}) }
 }
 
 // ───────────────────────── MIDI files ─────────────────────────

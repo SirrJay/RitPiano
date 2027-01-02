@@ -17,11 +17,11 @@ const persist = <T extends object>(k: string, st: { get(): T; sub(f: () => void)
   st.sub(() => { try { localStorage.setItem(k, JSON.stringify(st.get())) } catch { /* storage full or blocked */ } })
 
 export interface Settings {
-  key: Key; theme: 'auto' | 'light' | 'dark'; labels: 'all' | 'c' | 'none'; ytKey: string
+  key: Key; theme: 'auto' | 'light' | 'dark'; labels: 'all' | 'c' | 'none' | 'octave'; ytKey: string; size: number; tall: number; colour: boolean
   piano: number; song: number; band: number; names: boolean; simple: boolean; numerals: boolean; welcomed: boolean
 }
 export const settings = createStore<Settings>(load('rit.settings', {
-  key: { tonic: 0, mode: 'major' }, theme: 'auto', labels: 'c', ytKey: '', piano: 0.9, song: 0.8, band: 0.7, names: true, simple: false, numerals: false, welcomed: false,
+  key: { tonic: 0, mode: 'major' }, theme: 'auto', labels: 'c', ytKey: '', size: 0, tall: 1, colour: false, piano: 0.9, song: 0.8, band: 0.7, names: true, simple: false, numerals: false, welcomed: false,
 }))
 persist('rit.settings', settings)
 export const useKey = () => settings.use(s => s.key)

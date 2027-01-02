@@ -21,11 +21,14 @@ export function audio(): AudioContext {
     master.connect(ctx.destination)
     for (const k of ['piano', 'song', 'band'] as const) { bus[k] = ctx.createGain(); bus[k].gain.value = settings.get()[k]; bus[k].connect(master) }
     settings.sub(() => { const s = settings.get(); for (const k of ['piano', 'song', 'band'] as const) bus[k].gain.setTargetAtTime(s[k], ctx!.currentTime, 0.02) })
-    void loadSamples()
+    grand = loadSamples()
   }
   if (ctx.state !== 'running') void ctx.resume()
   return ctx
 }
+let drumBus: GainNode | null = null
+/** Drums and beats meet here, past the piano's compressor, so a live kit keeps its punch and can be recorded. */
+export const drumOut = () => { if (!drumBus) { const c = audio(); drumBus = c.createGain(); drumBus.connect(c.destination) } return drumBus }
 export const ready = () => (worklets ??= audio().audioWorklet.addModule(import.meta.env.BASE_URL + 'worklets.js'))
 
 async function loadSamples() {
@@ -38,6 +41,9 @@ async function loadSamples() {
   }))
 }
 
+let grand: Promise<void> | null = null
+/** The built-in piano, for the sound library and exports. */
+export const pianoSamples = async () => { audio(); await grand; if (!samples.size) throw new Error('no piano'); return samples }
 interface Voice { g: GainNode; stop(t: number): void }
 function strike(midi: number, when: number, vel: number, out: AudioNode): Voice {
   const c = ctx!, g = c.createGain()
@@ -60,19 +66,8 @@ function strike(midi: number, when: number, vel: number, out: AudioNode): Voice 
   return { g, stop(t) { g.gain.cancelScheduledValues(t); g.gain.setTargetAtTime(0, t, 0.07); src.stop(t + 0.6) } }
 }
 
-const live = new Map<number, Voice>()
-const sustained = new Set<number>()
-let pedal = false
-export function noteOn(midi: number, vel = 0.7) {
-  const c = audio()
-  live.get(midi)?.stop(c.currentTime); sustained.delete(midi)
-  live.set(midi, strike(midi, c.currentTime, vel, bus.piano))
-}
-export function noteOff(midi: number) {
-  if (pedal) { sustained.add(midi); return }
-  live.get(midi)?.stop(audio().currentTime); live.delete(midi)
-}
-export function setPedal(on: boolean) { pedal = on; if (!on) { const s = [...sustained]; sustained.clear(); s.forEach(noteOff) } }
+/** One live note on the built-in piano. */
+export const pianoNote = (midi: number, vel: number) => strike(midi, audio().currentTime, vel, bus.piano)
 
 const scheduled = new Set<Voice>()
 export function playAt(midi: number, when: number, dur: number, vel = 0.6, out: AudioNode = bus.piano) {
@@ -134,11 +129,19 @@ export class Clock {
 /** Call back on the animation side when scheduled time `t` is heard. */
 export const atTime = (t: number, f: () => void) => setTimeout(f, Math.max(0, (t - ctx!.currentTime + (ctx!.outputLatency || 0)) * 1000))
 
-export const metro = createStore({ on: false, bpm: 80, beats: 4, beat: -1 })
-const metroClock = new Clock(() => 60 / metro.get().bpm, (i, t) => {
-  const b = i % metro.get().beats
-  hit(b ? 'click' : 'accent', t); atTime(t, () => metro.get().on && metro.set({ beat: b }))
+export const metro = createStore({ on: false, bpm: 80, beats: 4, beat: -1, sub: 1, vol: 1, mute: 0 })
+let tick = { n: 0, sub: 1 }
+const metroClock = new Clock(() => 60 / metro.get().bpm / metro.get().sub, (i, t) => {
+  const m = metro.get(); if (i === 0) tick = { n: 0, sub: m.sub }
+  if (m.sub !== tick.sub) tick = { n: Math.ceil(tick.n / tick.sub) * m.sub, sub: m.sub }
+  const k = tick.n++, b = Math.floor(k / m.sub) % m.beats, bar = Math.floor(k / m.sub / m.beats), on = k % m.sub === 0
+  // `mute` n: after every n bars heard, n bars stay silent so you keep the pulse yourself.
+  if (!(m.mute && Math.floor(bar / m.mute) % 2)) hit(on && b === 0 && m.beats > 1 ? 'accent' : 'click', t, m.vol * (on ? 1 : 0.4))
+  if (on) atTime(t, () => metro.get().on && metro.set({ beat: b }))
 })
+const beats: number[] = []
+/** Tap along to set a tempo. Returns the tempo once there are enough taps. */
+export function tapTempo(now = performance.now()): number | null { if (beats.length && now - beats[beats.length - 1] > 2200) beats.length = 0; beats.push(now); if (beats.length > 8) beats.shift(); if (beats.length < 3) return null; return Math.max(30, Math.min(260, Math.round(60000 / ((beats[beats.length - 1] - beats[0]) / (beats.length - 1))))) }
 export const toggleMetro = () => { const on = !metro.get().on; metro.set({ on, beat: -1 }); if (on) metroClock.start(); else metroClock.stop() }
 export const click = (t: number, accent = false) => hit(accent ? 'accent' : 'click', t)
 

@@ -1,30 +1,28 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, AudioLines, BookOpen, Drum, Ear, ListMusic, Music4, Pause, Piano as PianoIcon, Play, Volume2, WandSparkles } from '../ui/icons'
-import { clearStage, credit, go, progress, setBest, settings, showNotes, useKey } from '../state'
+import { ArrowLeft, AudioLines, BookOpen, Drum, Ear, Hand, ListMusic, Music4, Pause, Piano as PianoIcon, Play, Repeat, Target, Volume2, WandSparkles } from '../ui/icons'
+import { clearStage, credit, go, setBest, settings, showNotes, useKey } from '../state'
 import { CHORD_TYPES, SCALES, SCALE_BY_ID, VOICINGS, chordName, chordPcs, diatonic, mod12, pcName, roman, scaleFingering, spelling, voice, voiceLead, type Chord, type Key, type Voicing } from '../music/theory'
 import { STYLES, progressionChords } from '../music/styles'
-import { PIECES } from '../music/pieces'
-import { Band, Clock, atTime, audio, click, playSeq } from '../audio/engine'
-import { onNote } from '../audio/input'
+import { Library } from './Library'
+import { Notation } from './Notation'
+import { ChordQuiz, Progressions } from './Progressions'
+import { Rhythm } from './Rhythm'
+import { Technique } from './Technique'
+import { Band, audio, playSeq } from '../audio/engine'
 import { Dots, useTrainer } from '../ui/Trainer'
-import { ChordPic, Seg, Slide, Staff, hue, sigText } from '../ui/kit'
+import { ChordPic, Seg, Slide, hue } from '../ui/kit'
 
 const TOOLS = [
-  ['pieces', 'Pieces', 'Falling notes that wait for you, in any key.', ListMusic], ['scales', 'Scales', `${SCALES.length} scales with fingering and drills.`, AudioLines],
-  ['chords', 'Chords', `${CHORD_TYPES.length} types, every inversion and voicing.`, PianoIcon], ['styles', 'Styles and grooves', 'Which chords make which music, with a live band.', Drum],
-  ['ear', 'Ear training', 'Intervals, chords, degrees, progressions.', Ear], ['reading', 'Sight reading', 'Treble and bass, in every key signature.', BookOpen], ['rhythm', 'Rhythm', 'See how early or late each tap lands.', Music4], ['free', 'Free play', 'Play anything and see what it’s called.', WandSparkles],
+  ['pieces', 'Songs and pieces', 'A searchable library that waits for you, marks your playing and works in any key.', ListMusic, 'Play'], ['styles', 'Styles and grooves', 'Which chords make which music, with a live band.', Drum, 'Play'], ['free', 'Free play', 'Play anything and see what it’s called.', WandSparkles, 'Play'],
+  ['scales', 'Scales', `${SCALES.length} scales with fingering and drills.`, AudioLines, 'Skills'], ['technique', 'Hands and technique', 'Posture, fingering, exercises, touch and pedal.', Hand, 'Skills'], ['rhythm', 'Rhythm and timing', 'Tap, clap and count, with your timing measured.', Music4, 'Skills'],
+  ['chords', 'Chord library', `${CHORD_TYPES.length} types, every inversion, voicing and slash bass.`, PianoIcon, 'Harmony'], ['progressions', 'Progressions', '1 – 5 – 6 – 4 and the rest, in any key, or your own.', Repeat, 'Harmony'], ['chordquiz', 'Chord quiz', 'Name a chord you see, or play one you’re given.', Target, 'Harmony'],
+  ['ear', 'Ear training', 'Notes, intervals, chords, scale degrees, progressions.', Ear, 'Ear and eye'], ['notation', 'Sheet music', 'Learn to read, then sight-read fresh music at your level.', BookOpen, 'Ear and eye'],
 ] as const
 export function Practice({ sub, arg }: { sub?: string; arg?: string }) {
-  const t = TOOLS.find(x => x[0] === sub)
-  if (!t) return <div className="page"><div className="head"><div><h1>Practice</h1><p className="mute">Short, focused sessions. Everything follows your key.</p></div></div><div className="tiles">{TOOLS.map(([id, n, d, I]) => <button key={id} className="tile" onClick={() => go('practice/' + id)}><I size={22} /><h3>{n}</h3><span className="small mute">{d}</span></button>)}</div></div>
-  const V = { pieces: Pieces, scales: Scales, chords: Chords, styles: Styles, ear: EarT, reading: Reading, rhythm: Rhythm, free: Free }[t[0]]
-  return <div className="page"><div className="row"><button className="btn bare icon" aria-label="All practice" onClick={() => go('practice')}><ArrowLeft size={20} /></button><h1 style={{ fontSize: 28 }}>{t[1]}</h1></div><V arg={arg} /></div>
-}
-
-function Pieces() {
-  const best = progress.use(s => s.best)
-  return <div className="list">{PIECES.map(p => <button key={p.id} className="item" onClick={() => go('piece/' + p.id)}><span className="chip">Level {p.level}</span><span className="t"><b>{p.title}</b><span className="small mute">{p.by} · {p.teaches}</span></span>{best['piece:' + p.id] !== undefined && <span className="chip num" data-h="">{best['piece:' + p.id]}%</span>}</button>)}
-    <p className="small mute" style={{ paddingTop: 12 }}>To practise anything else note by note, open a MIDI file from <a href="#/songs">Songs</a>.</p></div>
+  const t = TOOLS.find(x => x[0] === (sub === 'reading' ? 'notation' : sub))
+  if (!t) return <div className="page"><div className="head"><div><h1>Practice</h1><p className="mute">Short, focused sessions. Everything follows your key.</p></div></div>{[...new Set(TOOLS.map(x => x[4]))].map(g => <section key={g} style={{ display: 'grid', gap: 10 }}><h2>{g}</h2><div className="tiles">{TOOLS.filter(x => x[4] === g).map(([id, n, d, I]) => <button key={id} className="tile" onClick={() => go('practice/' + id)}><I size={22} /><h3>{n}</h3><span className="small mute">{d}</span></button>)}</div></section>)}</div>
+  const V = { pieces: Library, scales: Scales, chords: Chords, styles: Styles, ear: EarT, notation: Notation, rhythm: Rhythm, free: Free, technique: Technique, progressions: Progressions, chordquiz: ChordQuiz }[t[0]] as (p: { arg?: string }) => React.ReactNode
+  return <div className="page tight"><div className="row"><button className="btn bare icon" aria-label="All practice" onClick={() => go('practice')}><ArrowLeft size={20} /></button><h1 style={{ fontSize: 28 }}>{t[1]}</h1></div><V arg={arg} /></div>
 }
 
 function Scales() {
@@ -53,13 +51,13 @@ function Scales() {
 }
 
 function Chords() {
-  const key = useKey(), [root, setRoot] = useState(key.tonic), [type, setType] = useState(key.mode === 'minor' ? 'min' : 'maj'), [v, setV] = useState<Voicing>('close'), flats = spelling(key)
+  const key = useKey(), [root, setRoot] = useState(key.tonic), [type, setType] = useState(key.mode === 'minor' ? 'min' : 'maj'), [v, setV] = useState<Voicing>('close'), [bass, setBass] = useState(-1), flats = spelling(key)
   useEffect(() => setRoot(key.tonic), [key.tonic])
-  const c: Chord = { root, type }, t = CHORD_TYPES.find(x => x.id === type)!, notes = voice(c, v), seq = useMemo(() => [notes], [root, type, v]), tr = useTrainer(seq, { onDone: () => credit('chords', key) })
+  const c: Chord = bass < 0 || bass === root ? { root, type } : { root, type, bass }, t = CHORD_TYPES.find(x => x.id === type)!, top = voice({ root, type }, v), notes = c.bass === undefined ? top : [36 + bass, ...top], seq = useMemo(() => [notes], [root, type, v, bass]), tr = useTrainer(seq, { onDone: () => credit('chords', key) })
   const tones = new Set(t.intervals.map(i => i % 12)).size, uses = STYLES.filter(s => s.palette.includes(type))
   return <div className="cols">
     <div className="panel" {...hue(root)}><div className="huge">{chordName(c, flats)}</div><p>{t.name}. <span className="mute">{t.feel}</span></p><p className="small">Notes: {notes.map(n => pcName(n, flats)).join(' ')}</p>
-      <div className="row tight">{VOICINGS.filter(x => tones >= x.minTones).map(x => <button key={x.id} className={'btn sm ' + (x.id === v ? 'on' : '')} aria-pressed={x.id === v} onClick={() => setV(x.id)}>{x.name}</button>)}</div><p className="small mute">{VOICINGS.find(x => x.id === v)!.about}</p>
+      <div className="row tight">{VOICINGS.filter(x => tones >= x.minTones).map(x => <button key={x.id} className={'btn sm ' + (x.id === v ? 'on' : '')} aria-pressed={x.id === v} onClick={() => setV(x.id)}>{x.name}</button>)}</div><p className="small mute">{VOICINGS.find(x => x.id === v)!.about}</p><label className="row tight small">Slash chord: bass note <select className="btn sm" value={bass} onChange={e => setBass(+e.target.value)}><option value={-1}>Root</option>{Array.from({ length: 12 }, (_, i) => <option key={i} value={i}>{pcName(i, flats)}</option>)}</select></label>
       <div className="row"><button className="btn" onClick={() => playSeq([notes, ...notes.map(n => [n])], 0.4, 1.3)}><Volume2 size={18} />Hear it</button>{tr.done ? <button className="btn go" onClick={() => { setRoot(mod12(root + 5)); tr.reset() }}>Got it. Next: {chordName({ root: mod12(root + 5), type }, flats)}</button> : <span className="mute small">Now play it on the keyboard.</span>}</div>
       {!!uses.length && <p className="small">Heard in {uses.map((s, i) => <span key={s.id}>{i ? ', ' : ''}<a href={'#/practice/styles/' + s.id}>{s.name}</a></span>)}.</p>}
     </div>
@@ -97,10 +95,11 @@ function Styles({ arg }: { arg?: string }) {
 
 // ───────────────────────── Ear training ─────────────────────────
 const INTERVALS = ['Unison', 'Minor 2nd', 'Major 2nd', 'Minor 3rd', 'Major 3rd', 'Perfect 4th', 'Tritone', 'Perfect 5th', 'Minor 6th', 'Major 6th', 'Minor 7th', 'Major 7th', 'Octave']
-type EarKind = 'interval' | 'chord' | 'degree' | 'prog'
+type EarKind = 'note' | 'interval' | 'chord' | 'degree' | 'prog'
 const pick = <T,>(a: readonly T[]) => a[Math.floor(Math.random() * a.length)]
 function question(kind: EarKind, lv: number, key: Key): { play: number[][]; gap: number; opts: string[]; ans: string; show: number[] } {
   const r = 55 + Math.floor(Math.random() * 12)
+  if (kind === 'note') { const pool = [[0, 4, 7], [0, 2, 4, 5, 7, 9, 11], [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]][lv], p = pick(pool), n = 60 + p + (lv === 3 ? pick([-12, 0, 12]) : 0), nm = (x: number) => pcName(x, lv < 2 ? spelling(key) : false); return { play: lv === 3 ? [[n]] : [[60], [n]], gap: 1, opts: pool.map(nm), ans: nm(p), show: [n] } }
   if (kind === 'interval') { const pool = [[4, 7, 12], [2, 4, 5, 7, 12], [1, 2, 3, 4, 5, 7, 12], [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]][lv], i = pick(pool); return { play: [[r], [r + i], [r, r + i]], gap: 0.7, opts: pool.map(x => INTERVALS[x]), ans: INTERVALS[i], show: [r, r + i] } }
   if (kind === 'chord') { const pool = [['maj', 'min'], ['maj', 'min', 'dim', 'sus4'], ['maj7', '7', 'm7', 'dim7', 'maj', 'min'], ['maj9', 'm9', '9', '7b9', '7s9', 'm7b5', 'maj7s11', '13']][lv], t = pick(pool), n = (x: string) => CHORD_TYPES.find(c => c.id === x)!.name, v = voice({ root: r % 12, type: t }); return { play: [v, ...v.map(x => [x])], gap: 0.55, opts: pool.map(n), ans: n(t), show: v } }
   const k = new Map(diatonic(key).map(d => [d.roman, d.chord])), tonic = 60 + (key.tonic > 6 ? key.tonic - 12 : key.tonic), home = voice({ root: key.tonic, type: key.mode === 'major' ? 'maj' : 'min' })
@@ -116,53 +115,13 @@ function EarT() {
   useEffect(() => { setSc({ ok: 0, n: 0, run: 0 }); next(kind, lv, false) }, [kind, lv, key])
   useEffect(() => clearStage, [])
   const answer = (a: string) => { if (ans) return; const ok = a === q.ans, run = ok ? sc.run + 1 : 0; setAns(a); setSc({ ok: sc.ok + +ok, n: sc.n + 1, run }); showNotes(q.show, ok ? 'good' : 'target'); credit('ear', key); setBest(`ear:${kind}:${lv}`, run) }
-  return <div className="panel"><div className="row"><Seg label="Type" value={kind} onChange={setKind} options={[['interval', 'Intervals'], ['chord', 'Chords'], ['degree', 'Scale degrees'], ['prog', 'Progressions']]} /><Seg label="Level" value={lv} onChange={setLv} options={[[0, 'Easy'], [1, 'Medium'], [2, 'Hard'], [3, 'Pro']]} /></div>
-    <p className="mute">{{ interval: 'Two notes, then both together. How far apart are they?', chord: 'A chord, then its notes one by one. What type is it?', degree: 'The home chord sets the key, then one note. Which step of the scale is it?', prog: 'Four chords in your key. Which order did you hear?' }[kind]}</p>
+  return <div className="panel"><div className="row"><Seg label="Type" value={kind} onChange={setKind} options={[['note', 'Notes'], ['interval', 'Intervals'], ['chord', 'Chords'], ['degree', 'Scale degrees'], ['prog', 'Progressions']]} /><Seg label="Level" value={lv} onChange={setLv} options={[[0, 'Easy'], [1, 'Medium'], [2, 'Hard'], [3, 'Pro']]} /></div>
+    <p className="mute">{{ note: lv === 3 ? 'One note, with no help. Which is it?' : 'First you hear middle C, then another note. Name the second one.', interval: 'Two notes, then both together. How far apart are they?', chord: 'A chord, then its notes one by one. What type is it?', degree: 'The home chord sets the key, then one note. Which step of the scale is it?', prog: 'Four chords in your key. Which order did you hear?' }[kind]}</p>
     <div className="row"><button className="btn go" onClick={() => playSeq(q.play, q.gap)}><Volume2 size={18} />Play sound</button>{ans && <button className="btn" onClick={() => next()}>Next question</button>}<span className="num mute small" role="status">{ans && (ans === q.ans ? 'Correct. ' : `It was ${q.ans}. `)}{sc.n > 0 && `${sc.ok} of ${sc.n}, ${sc.run} in a row.`}</span></div>
     <div className="tiles" style={{ gridTemplateColumns: 'repeat(auto-fill,minmax(150px,1fr))' }}>{q.opts.map(o => <button key={o} className={`btn ${ans && o === q.ans ? 'right' : ans === o ? 'wrong' : ''}`} onClick={() => answer(o)}>{o}</button>)}</div>
     {sc.run >= 8 && lv < 3 && <p>Eight in a row. <button className="btn sm" onClick={() => setLv(lv + 1)}>Move up a level</button></p>}
   </div>
 }
-
-function Reading() {
-  const key = useKey(), [clef, setClef] = useState<'treble' | 'bass'>('treble'), [lv, setLv] = useState(0), [hint, setHint] = useState(false), [seed, setSeed] = useState(0), t0 = useRef(0), [rep, setRep] = useState('')
-  const seq = useMemo(() => {
-    const scale = SCALE_BY_ID[key.mode].intervals, all: number[] = [], [lo, hi] = clef === 'treble' ? [[60, 72], [60, 79], [57, 84], [57, 84]][lv] : [[48, 60], [43, 60], [38, 62], [38, 62]][lv]
-    for (let m = lo; m <= hi; m++) if (scale.includes(mod12(m - key.tonic))) all.push(m)
-    let i = Math.floor(all.length / 2); const jump = [1, 2, 4, 6][lv]
-    return Array.from({ length: 10 }, () => { let d = 0; while (!d || i + d < 0 || i + d >= all.length) d = Math.floor(Math.random() * (2 * jump + 1)) - jump; i += d; return [lv === 3 && Math.random() < 0.15 ? all[i] + 1 : all[i]] })
-  }, [key, clef, lv, seed])
-  const t = useTrainer(seq, { hide: !hint, onDone: m => { const s = (performance.now() - t0.current) / 1000; setRep(`${Math.round((9 / s) * 60)} notes a minute, ${m} wrong.`); credit('reading', key, 2); if (m < 2) setBest('reading', Math.round((9 / s) * 60)) } })
-  useEffect(() => { if (t.i === 1) t0.current = performance.now() }, [t.i])
-  return <div className="panel"><div className="row"><Seg label="Clef" value={clef} onChange={setClef} options={[['treble', 'Treble'], ['bass', 'Bass']]} /><Seg label="Level" value={lv} onChange={setLv} options={[[0, 'Steps'], [1, 'Skips'], [2, 'Leaps'], [3, 'Pro']]} /><button className={'btn sm ' + (hint ? 'on' : '')} aria-pressed={hint} onClick={() => setHint(!hint)}>Show keys</button></div>
-    <Staff notes={seq.map(s => s[0])} k={key} cur={t.i} clef={clef} />
-    <p className="mute">{t.done ? '' : `Play each note from left to right. Any octave counts. This key has ${sigText(key)}.`}</p>
-    {t.done && <div className="row" role="status"><b>{rep}</b><button className="btn go" onClick={() => setSeed(seed + 1)}>New line</button></div>}</div>
-}
-
-const PATTERNS: [string, number, number[]][] = [['Quarter notes', 0, [0, 1, 2, 3]], ['Half and quarters', 0, [0, 2, 3]], ['Eighth notes', 0, [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5]], ['Dotted quarter', 1, [0, 1.5, 2, 3.5]], ['Off-beats', 1, [0.5, 1.5, 2.5, 3.5]], ['3-3-2', 1, [0, 0.75, 1.5, 2, 2.75, 3.5]], ['Triplets', 2, [0, 1 / 3, 2 / 3, 1, 2, 7 / 3, 8 / 3, 3]], ['Son clave', 2, [0, 0.75, 1.5, 2.5, 3]], ['Gospel push', 2, [0, 0.75, 1.5, 2.75, 3.5]], ['Sixteenths', 2, [0, 0.25, 0.5, 0.75, 1, 1.5, 2, 2.25, 2.75, 3, 3.5]]]
-function Rhythm() {
-  const [pi, setPi] = useState(0), [bpm, setBpm] = useState(76), [on, setOn] = useState(false), [msg, setMsg] = useState(''), [taps, setTaps] = useState<number[]>([]), pat = PATTERNS[pi][2], start = useRef(0), clock = useRef<Clock | null>(null), list = useRef<number[]>([])
-  const stop = () => { clock.current?.stop(); clock.current = null; setOn(false) }
-  useEffect(() => stop, [])
-  const finish = () => {
-    stop()
-    const want = [0, 1].flatMap(b => pat.map(p => b * 4 + p)), got = [...list.current], off: number[] = []
-    for (const w of want) { let bi = -1; got.forEach((g, i) => { if (Math.abs(g - w) < 0.3 && (bi < 0 || Math.abs(g - w) < Math.abs(got[bi] - w))) bi = i }); if (bi >= 0) off.push(got.splice(bi, 1)[0] - w) }
-    const ms = off.length ? (off.reduce((s, x) => s + x, 0) / off.length) * (60000 / bpm) : 0, good = off.filter(o => Math.abs(o) * (60000 / bpm) < 70).length
-    setMsg(`${good} of ${want.length} in the pocket. ${!off.length ? 'No taps landed near the pattern.' : Math.abs(ms) < 15 ? 'Your timing is centred.' : `You tend to ${ms < 0 ? 'rush' : 'drag'} by about ${Math.round(Math.abs(ms))} ms.`}${got.length ? ` ${got.length} extra.` : ''}`); credit('rhythm', undefined, 2)
-  }
-  const begin = () => { const c = audio(); list.current = []; setTaps([]); setMsg(''); setOn(true); start.current = c.currentTime + 0.1 + 240 / bpm; clock.current = new Clock(() => 60 / bpm, (i, t) => { if (i < 12) click(t, i % 4 === 0); if (i === 12) atTime(t + 0.25, finish) }); clock.current.start(0.1) }
-  const tap = () => { if (!clock.current) return; const c = audio(), b = ((c.currentTime - (c.outputLatency || 0) - start.current) * bpm) / 60; if (b > -0.4) { list.current.push(b); setTaps([...list.current]) } }
-  useEffect(() => { const a = onNote(tap), k = (e: KeyboardEvent) => { if (e.code === 'Space' && !e.repeat && clock.current) { e.preventDefault(); tap() } }; addEventListener('keydown', k); return () => { a(); removeEventListener('keydown', k) } })
-  const demo = () => playSeqAt(pat, bpm)
-  return <div className="panel"><div className="row tight">{PATTERNS.map((p, i) => <button key={p[0]} className={'btn sm ' + (i === pi ? 'on' : '')} aria-pressed={i === pi} disabled={on} onClick={() => { setPi(i); setTaps([]); setMsg('') }}>{p[0]}</button>)}</div>
-    <p className="mute">One bar of count-in, then tap the pattern twice. Use any piano key, the space bar, or the pad.</p>
-    <div className="taps" aria-hidden="true">{Array.from({ length: 8 }, (_, i) => <i key={i} className="beat" style={{ left: `${i * 12.5 + 1}%` }} />)}{[0, 1].flatMap(b => pat.map(p => <i key={b + '-' + p} style={{ left: `${(b * 4 + p) * 12.5 + 1}%` }} />))}{taps.map((t, i) => <i key={'t' + i} className="tap" style={{ left: `${Math.max(0, t) * 12.5 + 1}%` }} />)}</div>
-    <div className="row"><button className="btn go" onClick={on ? stop : begin}>{on ? 'Stop' : 'Start'}</button><button className="btn" disabled={on} onClick={demo}><Volume2 size={18} />Hear it</button><Slide label="Tempo" min={40} max={160} value={bpm} onChange={v => !on && setBpm(v)} /></div>
-    <button className="btn" style={{ minHeight: 84, fontSize: 18 }} onPointerDown={e => { e.preventDefault(); tap() }} disabled={!on}>Tap here</button>{msg && <p role="status"><b>{msg}</b></p>}</div>
-}
-function playSeqAt(p: number[], bpm: number) { const t = audio().currentTime + 0.1; p.forEach((x, i) => click(t + (x * 60) / bpm, i === 0)) }
 
 function Free() {
   const key = useKey(), flats = spelling(key), [sev, setSev] = useState(false)

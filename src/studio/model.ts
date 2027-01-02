@@ -14,9 +14,16 @@ export interface Track {
   id: string; name: string; kind: 'inst' | 'drum' | 'audio'; hue: number; sound: string; vol: number; pan: number; mute: boolean; solo: boolean
   rev: number; del: number; fx: Fx[]; clips: Clip[]; auto: { t: number; v: number }[]
   arp: 'off' | 'up' | 'down' | 'updown' | 'random'; arpRate: number; chord: 'off' | 'triad' | 'seventh'; lock: boolean; follow: boolean; monitor: boolean
+  /** Group this track plays through. */ group?: string
+  /** Turn down whenever another track plays, such as the kick. */ duck?: { from: string; amt: number; rel: number }
+  lines?: Partial<Record<Line, { t: number; v: number }[]>>
 }
+/** Things that can change over time, besides volume. Values run from 0 to 1. */
+export type Line = 'pan' | 'cut' | 'rev'
+export interface Group { id: string; name: string; hue: number; vol: number; pan: number; mute: boolean; fx: Fx[] }
+export interface MarkAt { id: string; t: number; name: string }
 export interface ChordMark { t: number; len: number; c: Chord }
-export interface Project { id: string; name: string; bpm: number; meter: number; swing: number; key: Key; tracks: Track[]; chords: ChordMark[]; master: { vol: number; fx: Fx[] }; loop: [number, number]; loopOn: boolean; updated: number }
+export interface Project { id: string; name: string; bpm: number; meter: number; swing: number; key: Key; tracks: Track[]; chords: ChordMark[]; master: { vol: number; fx: Fx[] }; loop: [number, number]; loopOn: boolean; updated: number; groups?: Group[]; marks?: MarkAt[] }
 
 export const uid = () => crypto.randomUUID().slice(0, 8)
 export const TRACK_HUES = [70, 190, 330, 130, 260, 20, 220, 100, 300, 160]
@@ -37,6 +44,7 @@ export function edit(f: (p: Project) => Partial<Project>, t = '') {
   studio.set({ p: { ...s.p, ...f(s.p), updated: now }, past: merge ? s.past : [...s.past.slice(-99), s.p], future: [], saved: false })
 }
 export const editTrack = (id: string, f: Partial<Track> | ((t: Track) => Partial<Track>), t = '') => edit(p => ({ tracks: p.tracks.map(x => (x.id === id ? { ...x, ...(typeof f === 'function' ? f(x) : f) } : x)) }), t && t + id)
+export const editGroup = (id: string, f: Partial<Group>, t = '') => edit(p => ({ groups: p.groups?.map(g => (g.id === id ? { ...g, ...f } : g)) }), t && t + id)
 export const editClip = (id: string, f: Partial<Clip> | ((c: Clip) => Partial<Clip>), t = '') => edit(p => ({ tracks: p.tracks.map(x => (x.clips.some(c => c.id === id) ? { ...x, clips: x.clips.map(c => (c.id === id ? { ...c, ...(typeof f === 'function' ? f(c) : f) } : c)) } : x)) }), t && t + id)
 export const undo = () => { const s = studio.get(); if (s.p && s.past.length) { tag = ''; studio.set({ p: s.past[s.past.length - 1], past: s.past.slice(0, -1), future: [s.p, ...s.future], saved: false }) } }
 export const redo = () => { const s = studio.get(); if (s.p && s.future.length) { tag = ''; studio.set({ p: s.future[0], past: [...s.past, s.p], future: s.future.slice(1), saved: false }) } }

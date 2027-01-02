@@ -1,6 +1,7 @@
 // Everything that counts as "playing": touch, mouse, computer keys, MIDI keyboards, and a mic beside an acoustic piano.
 import { createStore, say } from '../state'
-import { noteOn, noteOff, setPedal, audio, ready } from './engine'
+import { keepIn, remember } from '../services/store'
+import { audio, ready } from './engine'
 import { LiveChords, detectPitch, resample, SR } from '../analysis/dsp'
 import { chordPcs, freqToMidi, mod12, type Key } from '../music/theory'
 
@@ -13,21 +14,34 @@ const ons = new Set<Listener>()
 export const onNote = (f: Listener) => { ons.add(f); return () => { ons.delete(f) } }
 const shiftOf = new Map<number, number>()
 /** While the studio is open, keys play the selected track instead of the piano. */
-export interface Router { on(midi: number, vel: number): void; off(midi: number): void; pedal(on: boolean): void }
-let router: Router | null = null
+export interface Router { on(midi: number, vel: number): void; off(midi: number): void; pedal(on: boolean): void; cc?(n: number, v: number): void }
+let router: Router | null = null, base: Router | null = null
+/** The live instrument that plays whenever nothing else has taken over the keys. */
+export const setBase = (r: Router) => { base = r }
+const offs = new Set<(midi: number) => void>(), pedalSubs = new Set<(cc: number, on: boolean) => void>()
+export const onRelease = (f: (midi: number) => void) => { offs.add(f); return () => { offs.delete(f) } }
+export const onPedal = (f: (cc: number, on: boolean) => void) => { pedalSubs.add(f); return () => { pedalSubs.delete(f) } }
+export function pedal(cc: number, v: number) {
+  const r = router ?? base
+  if (cc === 64) r?.pedal(v >= 64); else r?.cc?.(cc, v)
+  send([0xb0, cc, v]); if (cc === 64 || cc === 66 || cc === 67) pedalSubs.forEach(f => f(cc, v >= 64))
+}
 export const setRouter = (r: Router | null) => { [...input.get().held].forEach(release); router = r }
 
 export function press(midi: number, vel = 0.7) {
   const { held, shift } = input.get()
   if (held.has(midi)) release(midi)
   shiftOf.set(midi, shift)
-  if (router) router.on(midi, vel); else noteOn(midi + shift, vel)
+  if (router) router.on(midi, vel); else base?.on(midi + shift, vel)
+  send([0x90, midi + shift, Math.max(1, Math.round(vel * 127))])
   input.set(s => ({ held: new Set(s.held).add(midi) }))
   ons.forEach(f => f(midi, vel))
 }
 export function release(midi: number) {
   if (!input.get().held.has(midi)) return
-  if (router) router.off(midi); else noteOff(midi + (shiftOf.get(midi) ?? 0))
+  const sh = shiftOf.get(midi) ?? 0
+  if (router) router.off(midi); else base?.off(midi + sh)
+  send([0x80, midi + sh, 0]); offs.forEach(f => f(midi))
   input.set(s => { const h = new Set(s.held); h.delete(midi); return { held: h } })
 }
 
@@ -42,37 +56,88 @@ export function holding(pcs: number[], strict = true): boolean {
 const KEYS = 'awsedftgyhujkolp;'
 const typing = (e: Event) => e.target instanceof HTMLElement && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)
 const down = new Map<string, number>()
+let keyGrab: ((k: string) => boolean) | null = null
+/** Let another instrument take the computer keys while it's on screen. */
+export const grabKeys = (f: (k: string) => boolean) => { keyGrab = f; return () => { if (keyGrab === f) keyGrab = null } }
 addEventListener('keydown', e => {
   if (e.repeat || typing(e) || e.ctrlKey || e.metaKey || e.altKey) return
   const k = e.key.toLowerCase(), i = KEYS.indexOf(k)
+  if (keyGrab) { keyGrab(k); return }
   if (k === 'z' || k === 'x') input.set(s => ({ octave: Math.max(-2, Math.min(2, s.octave + (k === 'z' ? -1 : 1))) }))
   else if (i >= 0) { const m = 60 + i + input.get().octave * 12; down.set(k, m); press(m, 0.68) }
 })
 addEventListener('keyup', e => { const k = e.key.toLowerCase(), m = down.get(k); if (m !== undefined) { down.delete(k); release(m) } })
 addEventListener('blur', () => { down.clear(); [...input.get().held].forEach(release) })
 
+addEventListener('keydown', e => { if (e.code === 'ShiftLeft' && !e.repeat && !typing(e)) pedal(64, 127) })
+addEventListener('keyup', e => { if (e.code === 'ShiftLeft') pedal(64, 0) })
+
 // ── MIDI ──
+export interface Port { id: string; name: string; maker: string }
+export const midi = createStore<{ ins: Port[]; outs: Port[]; off: string[]; out: string; channel: number; shift: number; log: { t: number; from: string; text: string }[]; ble: string; drums: boolean }>({ ins: [], outs: [], off: [], out: '', channel: 0, shift: 0, drums: false, ...remember('rit.midi', {}), log: [], ble: '' })
+midi.sub(() => { const { off, out, channel, shift, drums } = midi.get(); keepIn('rit.midi', { off, out, channel, shift, drums }) })
+let access: MIDIAccess | null = null, grab: ((d: Uint8Array | number[]) => boolean) | null = null, logging = false
+/** The drum page takes pads and electronic kits before they reach the piano. Return true to keep a message. */
+export const grabMidi = (f: typeof grab) => { grab = f; return () => { if (grab === f) grab = null } }
+export const watchMidi = (on: boolean) => { logging = on; if (!on) midi.set({ log: [] }) }
+/** Send to the chosen MIDI output, if any. */
+export function send(d: number[], at?: number) { const id = midi.get().out; if (!id || !access) return; try { access.outputs.get(id)?.send(d, at) } catch { /* unplugged */ } }
+const NAMES = ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B']
+function receive(d: Uint8Array | number[], from: string) {
+  const [st, n, v] = d, cmd = st & 0xf0, ch = (st & 15) + 1, { channel, shift } = midi.get()
+  if (st >= 0xf0) return
+  if (logging) { const text = cmd === 0x90 && v ? `${NAMES[n % 12]}${Math.floor(n / 12) - 1} on, strength ${v}` : cmd === 0x80 || cmd === 0x90 ? `${NAMES[n % 12]}${Math.floor(n / 12) - 1} off` : cmd === 0xb0 ? `Control ${n}: ${v}` : cmd === 0xe0 ? `Pitch bend ${((v << 7) | n) - 8192}` : cmd === 0xc0 ? `Program ${n + 1}` : `Message ${cmd.toString(16)}`; midi.set(s => ({ log: [{ t: performance.now(), from, text: `Ch ${ch}: ${text}` }, ...s.log].slice(0, 12) })) }
+  if (channel && ch !== channel) return
+  if (grab?.(d)) return
+  const k = n + shift
+  if (cmd === 0x90 && v > 0) press(k, 0.15 + (v / 127) * 0.85)
+  else if (cmd === 0x80 || cmd === 0x90) release(k)
+  else if (cmd === 0xb0) pedal(n, v)
+}
+const names = () => input.set({ midi: [...midi.get().ins.filter(p => !midi.get().off.includes(p.id)).map(p => p.name), ...(midi.get().ble ? [midi.get().ble] : [])] })
+export function bindMidi() {
+  if (!access) return
+  const ins: Port[] = [], outs: Port[] = [], port = (p: MIDIPort): Port => ({ id: p.id, name: p.name ?? 'MIDI device', maker: p.manufacturer ?? '' })
+  access.inputs.forEach(p => { if (p.state === 'disconnected') return; const x = port(p); ins.push(x); p.onmidimessage = midi.get().off.includes(p.id) ? null : e => receive(e.data!, x.name) })
+  access.outputs.forEach(p => { if (p.state !== 'disconnected') outs.push(port(p)) })
+  midi.set({ ins, outs }); names()
+}
 export async function connectMidi(quiet = false) {
   if (!navigator.requestMIDIAccess) { input.set({ midiState: 'none' }); if (!quiet) say('This browser can’t connect MIDI keyboards. Use Chrome, Edge or the desktop app.'); return }
   try {
     input.set({ midiState: 'ask' })
-    const acc = await navigator.requestMIDIAccess()
-    const bind = () => {
-      const names: string[] = []
-      acc.inputs.forEach(p => {
-        names.push(p.name ?? 'MIDI keyboard')
-        p.onmidimessage = e => {
-          const [st, n, v] = e.data!, cmd = st & 0xf0
-          if (cmd === 0x90 && v > 0) press(n, 0.15 + (v / 127) * 0.85)
-          else if (cmd === 0x80 || cmd === 0x90) release(n)
-          else if (cmd === 0xb0 && n === 64) { if (router) router.pedal(v >= 64); else setPedal(v >= 64) }
-        }
-      })
-      input.set({ midi: names, midiState: 'on' })
-    }
-    bind(); acc.onstatechange = bind
+    access = await navigator.requestMIDIAccess(); bindMidi(); input.set({ midiState: 'on' })
+    access.onstatechange = () => { const before = midi.get().ins.length; bindMidi(); const now = midi.get().ins; if (now.length > before) say(`${now[now.length - 1].name} connected.`) }
     if (!quiet) say(input.get().midi.length ? `Connected: ${input.get().midi.join(', ')}` : 'No MIDI keyboard found yet. Plug one in and it will connect by itself.')
   } catch { input.set({ midiState: 'off' }); if (!quiet) say('MIDI access was blocked. Allow it in the browser’s site settings.') }
+}
+
+// ── Bluetooth MIDI ──
+const BLE_S = '03b80e5a-ede8-4b33-a751-6ce34ec4c700', BLE_C = '7772e5db-3868-4112-a1a9-f2669d106bf3'
+/* eslint-disable @typescript-eslint/no-explicit-any */
+export const canBluetooth = () => !!(navigator as any).bluetooth?.requestDevice
+/** Split a Bluetooth MIDI packet into ordinary messages (timestamps removed, running status restored). */
+export function bleMessages(b: Uint8Array): number[][] {
+  const out: number[][] = []
+  let i = 1, st = 0
+  while (i < b.length) {
+    if (b[i] & 128) { i++; if (i < b.length && b[i] & 128) st = b[i++] } // timestamp, then maybe a new status
+    if (st >= 0xf0) { while (i < b.length && !(b[i] & 128)) i++; if (st >= 0xf8 || i >= b.length) { st = 0; if (i >= b.length) break } continue }
+    if (!st || i >= b.length) break
+    const n = (st & 0xf0) === 0xc0 || (st & 0xf0) === 0xd0 ? 1 : 2
+    if (i + n > b.length) break
+    out.push([st, ...b.slice(i, i + n)]); i += n
+  }
+  return out
+}
+export async function connectBluetooth() {
+  if (!canBluetooth()) { say('Bluetooth MIDI works in Chrome, Edge and the desktop app. On other devices, pair the keyboard in the system’s Bluetooth settings first.'); return }
+  try {
+    const dev = await (navigator as any).bluetooth.requestDevice({ filters: [{ services: [BLE_S] }] }), s = await dev.gatt.connect(), ch = await (await s.getPrimaryService(BLE_S)).getCharacteristic(BLE_C), name = dev.name || 'Bluetooth keyboard'
+    ch.addEventListener('characteristicvaluechanged', (e: any) => { const v = e.target.value as DataView; bleMessages(new Uint8Array(v.buffer, v.byteOffset, v.byteLength)).forEach(m => receive(m, name)) })
+    await ch.startNotifications(); midi.set({ ble: name }); names(); say(`${name} connected.`)
+    dev.addEventListener('gattserverdisconnected', () => { midi.set({ ble: '' }); names(); say(`${name} disconnected.`) })
+  } catch (e) { if ((e as Error).name !== 'NotFoundError') say('That Bluetooth keyboard couldn’t be connected. Check that it’s on and not in use by another app.'); else say('No Bluetooth MIDI keyboard was chosen.') }
 }
 
 // ── Captured audio (mic, tab or computer sound) ──

@@ -4,9 +4,10 @@ import { input, setRouter } from '../audio/input'
 import { createStore, say } from '../state'
 import { PLUGIN, echo, verb, type Env, type Unit } from './fx'
 import { addTake, edit, editTrack, endOf, eventsOf, newTrack, spread, studio, takeOf, uid, type Clip, type Fx, type Note, type Project, type Track } from './model'
-import { patchOf, type Color } from './sounds'
+import { patchOf, type Color, type Patch } from './sounds'
 import { isReady, keep, play as sound, prepare, type Voice } from './synth'
 
+const isDrum = (p: Patch) => p.k === 'drum' || p.k === 'kit' || (p.k === 'font' && p.bank === 128)
 const lin = (d: number) => (d <= -60 ? 0 : 10 ** (d / 20))
 /** The tone's own character, expressed as plugins. Its reverb and echo use the shared sends. */
 function colourFx(c: Color = {}): Fx[] {
@@ -21,12 +22,15 @@ const makeUnit = (c: BaseAudioContext, t: string) => (t === 'filter' ? filterUni
 
 interface Chain { sig: string; units: [Fx, Unit][] }
 class Strip {
+  cut: BiquadFilterNode; duck: GainNode; private to: AudioNode; lined = new Set<string>();
   in: GainNode; auto: GainNode; fader: GainNode; pan: StereoPannerNode; an: AnalyserNode; rev: GainNode; del: GainNode; chain: Chain = { sig: '', units: [] }
   constructor(private c: BaseAudioContext, out: AudioNode, rev: AudioNode, del: AudioNode) {
     const g = () => c.createGain()
     this.in = g(); this.auto = g(); this.fader = g(); this.pan = c.createStereoPanner(); this.an = c.createAnalyser(); this.an.fftSize = 1024; this.rev = g(); this.del = g(); this.rev.gain.value = this.del.gain.value = 0
-    this.in.connect(this.auto); this.auto.connect(this.fader).connect(this.pan).connect(out); this.pan.connect(this.an); this.pan.connect(this.rev).connect(rev); this.pan.connect(this.del).connect(del)
+    this.to = out; this.cut = c.createBiquadFilter(); this.cut.frequency.value = c.sampleRate / 2; this.cut.Q.value = 0.5; this.duck = g() // wide open until a line or ducking uses them
+    this.in.connect(this.auto); this.auto.connect(this.cut).connect(this.duck).connect(this.fader).connect(this.pan).connect(out); this.pan.connect(this.an); this.pan.connect(this.rev).connect(rev); this.pan.connect(this.del).connect(del)
   }
+  route(out: AudioNode) { if (out === this.to) return; this.pan.disconnect(this.to); this.pan.connect(out); this.to = out }
   /** Rebuild only when plugins are added, removed, moved or switched. Knob turns just update values. */
   fx(list: Fx[], e: Env, force: boolean) {
     const on = list.filter(f => f.on && (f.type === 'filter' || PLUGIN[f.type])), sig = on.map(f => f.id + f.type).join()
@@ -45,11 +49,11 @@ class Strip {
 
 /** Everything between the instruments and the output, for one audio context. */
 export class Rig {
-  strips = new Map<string, Strip>(); master: Strip; private sum: GainNode; private revU: Unit; private delU: Unit; private last: Project | null = null
+  strips = new Map<string, Strip>(); master: Strip; private sum: GainNode; private revU: Unit; private delU: Unit; private last: Project | null = null; private nul: GainNode
   voices: { v: Voice; end: number }[] = []; clips = new Map<string, { s: AudioBufferSourceNode; g: GainNode; c: Clip }>(); private ev = new WeakMap<Track, { k: unknown[]; e: Note[] }>()
   constructor(public c: BaseAudioContext, out: AudioNode) {
     this.sum = c.createGain(); this.sum.gain.value = 0.6 // headroom for many tracks
-    const nul = c.createGain(), safe = c.createWaveShaper(), k = new Float32Array(4097)
+    const nul = (this.nul = c.createGain()), safe = c.createWaveShaper(), k = new Float32Array(4097)
     for (let i = 0; i < k.length; i++) { const x = i / 2048 - 1, a = Math.abs(x); k[i] = Math.sign(x) * (a < 0.85 ? a : 0.85 + 0.14 * Math.tanh((a - 0.85) / 0.14)) }
     safe.curve = k; safe.connect(out)
     this.master = new Strip(c, safe, nul, nul); this.sum.connect(this.master.in)
@@ -59,13 +63,15 @@ export class Rig {
     const l = this.last, e: Env = { bpm: p.bpm, key: p.key }, force = !l || l.bpm !== p.bpm || l.key !== p.key, solo = p.tracks.some(t => t.solo), now = this.c.currentTime
     const to = (a: AudioParam, v: number) => { if (now === 0) a.value = v; else a.setTargetAtTime(v, now, 0.012) }
     if (force) { this.revU.set({ size: 2.4, damp: 0.45, pre: 0.02, cut: 180, mix: 1 }, e); this.delU.set({ div: 3, fb: 0.5, tone: 4200, wide: 0.8, mix: 1 }, e) }
-    for (const [id, s] of this.strips) if (!p.tracks.some(t => t.id === id)) { s.drop(); this.strips.delete(id) }
+    for (const g of p.groups ?? []) { let s = this.strips.get(g.id); if (!s) { s = new Strip(this.c, this.sum, this.nul, this.nul); this.strips.set(g.id, s) } s.fx(g.fx, e, force); to(s.fader.gain, g.mute ? 0 : lin(g.vol)); to(s.pan.pan, g.pan) }
+    for (const t of p.tracks) this.strips.get(t.id)?.route(this.strips.get(t.group ?? '')?.in ?? this.sum)
+    for (const [id, s] of this.strips) if (!p.tracks.some(t => t.id === id) && !p.groups?.some(g => g.id === id)) { s.drop(); this.strips.delete(id) }
     for (const t of p.tracks) {
       let s = this.strips.get(t.id)
-      if (!s) { s = new Strip(this.c, this.sum, this.revU.in, this.delU.in); this.strips.set(t.id, s) }
+      if (!s) { s = new Strip(this.c, this.sum, this.revU.in, this.delU.in); this.strips.set(t.id, s); s.route(this.strips.get(t.group ?? '')?.in ?? this.sum) }
       const col = t.kind === 'audio' ? undefined : patchOf(t.sound).color
       s.fx([...colourFx(col), ...t.fx], e, force)
-      to(s.fader.gain, t.mute || (solo && !t.solo) || (only && t.id !== only) ? 0 : lin(t.vol)); to(s.pan.pan, t.pan); to(s.rev.gain, Math.min(1, t.rev + (col?.rev ?? 0) * 0.6)); to(s.del.gain, Math.min(1, t.del + (col?.del ?? 0) * 0.7))
+      to(s.fader.gain, t.mute || p.groups?.find(g => g.id === t.group)?.mute || (solo && !t.solo) || (only && t.id !== only) ? 0 : lin(t.vol)); if (!t.lines?.pan?.length) { if (s.lined.delete('pan')) s.pan.pan.cancelScheduledValues(now); to(s.pan.pan, t.pan) } if (!t.lines?.rev?.length) { if (s.lined.delete('rev')) s.rev.gain.cancelScheduledValues(now); to(s.rev.gain, Math.min(1, t.rev + (col?.rev ?? 0) * 0.6)) } if (!t.lines?.cut?.length && s.lined.delete('cut')) { s.cut.frequency.cancelScheduledValues(now); s.cut.frequency.value = this.c.sampleRate / 2 } if (!t.duck && s.lined.delete('duck')) { s.duck.gain.cancelScheduledValues(now); to(s.duck.gain, 1) } to(s.del.gain, Math.min(1, t.del + (col?.del ?? 0) * 0.7))
       if (!t.auto.length) { s.auto.gain.cancelScheduledValues(now); to(s.auto.gain, 1) }
     }
     this.master.fx(only ? [] : p.master.fx, e, force); to(this.master.fader.gain, only ? 1 : lin(p.master.vol))
@@ -79,6 +85,9 @@ export class Rig {
     for (const t of p.tracks) {
       const s = this.strips.get(t.id)!
       if (t.auto.length) { if (fresh) { s.auto.gain.cancelScheduledValues(at(a)); s.auto.gain.setValueAtTime(autoAt(t.auto, a), at(a)) } for (let x = a; x < b;) { const n = Math.min(b, t.auto.find(q => q.t > x + 1e-6)?.t ?? b); s.auto.gain.linearRampToValueAtTime(autoAt(t.auto, n), at(n)); x = n } }
+      for (const k of ['pan', 'cut', 'rev'] as const) { const q = t.lines?.[k]; if (!q?.length) continue; const pr = k === 'pan' ? s.pan.pan : k === 'cut' ? s.cut.frequency : s.rev.gain, f = (x: number) => { const v = lineAt(q, x); return k === 'pan' ? v * 2 - 1 : k === 'rev' ? v : Math.min(this.c.sampleRate / 2, 80 * 275 ** v) }; s.lined.add(k); if (fresh) { pr.cancelScheduledValues(at(a)); pr.setValueAtTime(f(a), at(a)) } for (let x = a; x < b - 1e-6;) { x = Math.min(b, x + 0.125); pr.linearRampToValueAtTime(f(x), at(x)) } }
+      const from = t.duck && p.tracks.find(x => x.id === t.duck!.from)
+      if (from && from.kind !== 'audio') { s.lined.add('duck'); for (const n of this.events(p, from)) if (n.t >= a && n.t < b && (from.kind === 'inst' || n.m === 35 || n.m === 36)) { const x = at(n.t); s.duck.gain.setTargetAtTime(1 - t.duck!.amt, x, 0.004); s.duck.gain.setTargetAtTime(1, x + 0.04, t.duck!.rel / 3) } }
       if (t.mute || (solo && !t.solo)) continue
       if (t.kind === 'audio') { for (const c of t.clips) if ((c.t >= a && c.t < b) || (fresh && c.t < a && c.t + c.len > a)) this.startClip(s, c, Math.max(a, c.t), at, spb, stop); continue }
       const patch = patchOf(t.sound)
@@ -104,8 +113,9 @@ export class Rig {
     src.start(t0, Math.max(0, o), dur); this.clips.get(c.id)?.s.stop(t0); this.clips.set(c.id, { s: src, g, c })
     src.onended = () => { if (this.clips.get(c.id)?.s === src) this.clips.delete(c.id) }
   }
-  silence() { const t = this.c.currentTime; this.voices.forEach(x => x.v.kill(t)); this.voices = []; for (const x of this.clips.values()) { x.g.gain.cancelScheduledValues(t); x.g.gain.setTargetAtTime(0, t, 0.008); x.s.stop(t + 0.06) } this.clips.clear() }
+  silence() { const t = this.c.currentTime; for (const s of this.strips.values()) if (s.lined.has('duck')) { s.duck.gain.cancelScheduledValues(t); s.duck.gain.setTargetAtTime(1, t, 0.02) } this.voices.forEach(x => x.v.kill(t)); this.voices = []; for (const x of this.clips.values()) { x.g.gain.cancelScheduledValues(t); x.g.gain.setTargetAtTime(0, t, 0.008); x.s.stop(t + 0.06) } this.clips.clear() }
 }
+export function lineAt(a: { t: number; v: number }[], t: number) { const i = a.findIndex(x => x.t > t); if (i < 0) return a[a.length - 1].v; if (!i) return a[0].v; const p = a[i - 1], q = a[i]; return p.v + ((q.v - p.v) * (t - p.t)) / (q.t - p.t) }
 export function autoAt(a: Track['auto'], t: number) {
   const i = a.findIndex(x => x.t > t)
   if (i < 0) return a[a.length - 1].v ** 2
@@ -226,7 +236,7 @@ export async function audition(id: string, track = studio.get().track, notes?: n
   const s = rig?.strips.get(track)
   if (!s || !isReady(p)) return
   const t = c.currentTime + 0.03
-  if (p.k === 'drum' && !notes) [[36, 0], [42, 0], [42, 0.5], [38, 1], [42, 1], [42, 1.5], [36, 1.5], [36, 2], [46, 2.5], [38, 3]].forEach(([m, b]) => sound(c, s.in, p, m, t + b * 0.28, 0.8))
+  if (isDrum(p) && !notes) [[36, 0], [42, 0], [42, 0.5], [38, 1], [42, 1], [42, 1.5], [36, 1.5], [36, 2], [46, 2.5], [38, 3]].forEach(([m, b]) => sound(c, s.in, p, m, t + b * 0.28, 0.8))
   else (notes ?? [60, 64, 67, 72]).forEach((m, i) => sound(c, s.in, p, m, t + (notes ? 0 : i * 0.16), 0.72)?.release(t + (notes ? 0.35 : 1.3)))
 }
 

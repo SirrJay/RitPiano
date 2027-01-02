@@ -1,10 +1,10 @@
 // Shared studio pieces: frame loop, clip pictures, labels.
 import { memo, useEffect, useMemo, useRef } from 'react'
 import { createStore } from '../../state'
-import { takeOf, type Clip, type Project } from '../model'
+import { takeOf, type Clip, type Line, type Project } from '../model'
 
 export type Tab = 'edit' | 'sound' | 'fx' | 'mix'
-export const ui = createStore<{ ppb: number; snap: number; tab: Tab | null; tool: 'draw' | 'select' | 'hand'; grid: number; line: boolean; bus: boolean }>({ ppb: 26, snap: 1, tab: 'edit', tool: 'draw', grid: 0.25, line: false, bus: false })
+export const ui = createStore<{ ppb: number; snap: number; tab: Tab | null; tool: 'draw' | 'select' | 'hand'; grid: number; line: boolean; lane: 'vol' | Line; bus: boolean; group: string }>({ ppb: 26, snap: 1, tab: 'edit', tool: 'draw', grid: 0.25, line: false, lane: 'vol', bus: false, group: '' })
 export const SNAPS: [number, string][] = [[0, 'Off'], [0.125, '1/32'], [0.25, '1/16'], [1 / 3, '1/8 triplet'], [0.5, '1/8'], [1, 'Beat'], [4, 'Bar']]
 export const snapOf = (v: number, p: Project) => (v === 4 ? p.meter : v)
 export const barBeat = (b: number, meter: number) => `${Math.floor(b / meter + 1e-6) + 1}.${Math.floor((b % meter) + 1e-6) + 1}.${Math.floor(((b % 1) * 4) + 1e-6) + 1}`

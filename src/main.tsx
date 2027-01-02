@@ -6,6 +6,7 @@ import { Component, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { App } from './App'
 import { audio } from './audio/engine'
+import './audio/rack'
 import { ytId, ytSong } from './services/songs'
 import { openSong } from './views/Songs'
 

@@ -1,6 +1,6 @@
 // Stretch: plays a song with independent tempo and pitch (WSOLA). Tap: streams captured audio to the page.
 class Stretch extends AudioWorkletProcessor {
-  constructor() {
+  constructor(o) {
     super()
     this.ch = null; this.pos = 0; this.last = 0; this.playing = false; this.tempo = 1; this.pitch = 1
     this.loop = null; this.H = 1536; this.buf = [new Float32Array(1536), new Float32Array(1536)]; this.r = 1536; this.tick = 0
@@ -13,6 +13,7 @@ class Stretch extends AudioWorkletProcessor {
       if (m.loop !== undefined) this.loop = m.loop
       if (m.close) this.ch = null
     }
+    if (o?.processorOptions) this.port.onmessage({ data: o.processorOptions }) // ready at once, for offline rendering
   }
   read(x, p) { const i = Math.floor(p), f = p - i; return i < 0 || i + 1 >= x.length ? 0 : x[i] + (x[i + 1] - x[i]) * f }
   grain() {
@@ -170,6 +171,6 @@ class Tune extends AudioWorkletProcessor {
 registerProcessor('tune', Tune)
 
 class Rec extends AudioWorkletProcessor {
-  process([i]) { if (i[0]) this.port.postMessage({ t: currentFrame / sampleRate, x: i[0].slice() }); return true }
+  process([i]) { if (i[0]) this.port.postMessage({ t: currentFrame / sampleRate, x: i[0].slice(), y: i[1] && i[1].slice() }); return true }
 }
 registerProcessor('rec', Rec)
